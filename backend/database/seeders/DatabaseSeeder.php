@@ -21,6 +21,7 @@ class DatabaseSeeder extends Seeder
             DemoAdminSeeder::class,
             WarehouseSeeder::class,
             CustomerSeeder::class,
+            ChartOfAccountSeeder::class,
         ]);
     }
 }
