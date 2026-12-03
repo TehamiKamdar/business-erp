@@ -480,7 +480,22 @@ class PermissionSeeder extends Seeder
             'create',
             'edit',
             'activate',
+            'close',
+            'reopen',
             'archive',
+            'delete',
+        ]);
+
+        $add('Accounting', 'accounting_periods', [
+            'view',
+            'create',
+            'edit',
+            'close',
+            'reopen',
+            'lock',
+            'activate',
+            'archive',
+            'delete',
         ]);
 
         $add('Accounting', 'journal_entries', [
