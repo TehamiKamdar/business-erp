@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\Accounting\AccountingPeriodController;
+use App\Http\Controllers\Api\Accounting\BalanceSheetController;
 use App\Http\Controllers\Api\Accounting\ChartOfAccountController;
 use App\Http\Controllers\Api\Accounting\FiscalYearController;
 use App\Http\Controllers\Api\Accounting\GeneralLedgerController;
@@ -108,4 +109,9 @@ Route::prefix('trial-balance')->group(function () {
 Route::prefix('profit-loss')->group(function () {
     Route::get('/', [ProfitLossController::class, 'index'])
         ->middleware('permission:profit_loss_report.view');
+});
+
+Route::prefix('balance-sheet')->group(function () {
+    Route::get('/', [BalanceSheetController::class, 'index'])
+        ->middleware('permission:balance_sheet_report.view');
 });
