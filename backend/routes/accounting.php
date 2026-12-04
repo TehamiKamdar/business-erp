@@ -3,7 +3,10 @@
 use App\Http\Controllers\Api\Accounting\AccountingPeriodController;
 use App\Http\Controllers\Api\Accounting\ChartOfAccountController;
 use App\Http\Controllers\Api\Accounting\FiscalYearController;
+use App\Http\Controllers\Api\Accounting\GeneralLedgerController;
 use App\Http\Controllers\Api\Accounting\JournalEntryController;
+use App\Http\Controllers\Api\Accounting\ProfitLossController;
+use App\Http\Controllers\Api\Accounting\TrialBalanceController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('chart-of-accounts')->group(function () {
@@ -90,4 +93,19 @@ Route::prefix('accounting-periods')->group(function () {
 
     Route::post('/{periodId}/reopen', [AccountingPeriodController::class, 'reopen'])
         ->middleware('permission:accounting_periods.reopen');
+});
+
+Route::prefix('general-ledger')->group(function () {
+    Route::get('/', [GeneralLedgerController::class, 'index'])
+        ->middleware('permission:general_ledger.view');
+});
+
+Route::prefix('trial-balance')->group(function () {
+    Route::get('/', [TrialBalanceController::class, 'index'])
+        ->middleware('permission:trial_balance.view');
+});
+
+Route::prefix('profit-loss')->group(function () {
+    Route::get('/', [ProfitLossController::class, 'index'])
+        ->middleware('permission:profit_loss_report.view');
 });

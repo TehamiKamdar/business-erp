@@ -9,6 +9,7 @@ return new class extends Migration
 {
     public function up(): void
     {
+        
         // 1. Fiscal Years
         Schema::create('fiscal_years', function (Blueprint $table) {
             $table->uuid('id')->primary();
