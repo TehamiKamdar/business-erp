@@ -60,7 +60,8 @@ class ChartOfAccountSeeder extends Seeder
             ['2130', 'Customer Advances', 'liability', 'current_liability', 'credit', '2100', false, true],
             ['2140', 'Accrued Expenses', 'liability', 'current_liability', 'credit', '2100', false, true],
             ['2150', 'Salaries Payable', 'liability', 'current_liability', 'credit', '2100', false, true],
-
+            ['2160', 'Goods Received Not Invoiced', 'liability', 'current_liability', 'credit', '2100', true, false],
+            
             ['2200', 'Long Term Liabilities', 'liability', 'long_term_liability', 'credit', '2000', false, false],
             ['2210', 'Long Term Loans', 'liability', 'long_term_liability', 'credit', '2200', false, true],
 
