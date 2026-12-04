@@ -24,6 +24,8 @@ class ChartOfAccountSeeder extends Seeder
 
             ['1110', 'Cash and Bank', 'asset', 'current_asset', 'debit', '1100', false, false],
             ['1111', 'Cash and Bank Control', 'asset', 'current_asset', 'debit', '1110', true, false],
+            ['1112', 'Cash in Hand', 'asset', 'current_asset', 'debit', '1110', false, true],
+            ['1113', 'Bank Accounts', 'asset', 'current_asset', 'debit', '1110', false, true],
 
             ['1120', 'Accounts Receivable', 'asset', 'current_asset', 'debit', '1100', false, false],
             ['1121', 'Accounts Receivable Control', 'asset', 'current_asset', 'debit', '1120', true, false],

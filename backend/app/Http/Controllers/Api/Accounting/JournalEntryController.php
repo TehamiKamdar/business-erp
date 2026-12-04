@@ -265,4 +265,84 @@ class JournalEntryController extends Controller
             ]),
         ], 201);
     }
+
+    public function post(string $id)
+    {
+        $entry = JournalEntry::where('company_id', $this->companyId())
+            ->with(['lines', 'fiscalYear', 'accountingPeriod'])
+            ->findOrFail($id);
+
+        if ($entry->status !== 'draft') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Only draft journal entries can be posted.',
+            ], 422);
+        }
+
+        if ($entry->fiscalYear->status !== 'open') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Fiscal year is not open.',
+            ], 422);
+        }
+
+        if ($entry->accountingPeriod->status !== 'open') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Accounting period is not open.',
+            ], 422);
+        }
+
+        if (
+            $entry->total_debit <= 0 ||
+            bccomp((string) $entry->total_debit, (string) $entry->total_credit, 2) !== 0
+        ) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Journal entry is not balanced.',
+            ], 422);
+        }
+
+        return DB::transaction(function () use ($entry) {
+
+            $entry = JournalEntry::whereKey($entry->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($entry->status !== 'draft') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Journal entry has already been processed.',
+                ], 422);
+            }
+
+            $oldValues = $entry->getOriginal();
+
+            $entry->update([
+                'status' => 'posted',
+                'posted_by' => auth()->id(),
+                'posted_at' => now(),
+            ]);
+
+            $this->auditService->log(
+                $entry,
+                'posted',
+                $oldValues,
+                $entry->fresh()->load('lines')->toArray(),
+                'Journal entry posted'
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Journal entry posted successfully.',
+                'data' => $entry->fresh()->load([
+                    'lines.account',
+                    'fiscalYear',
+                    'accountingPeriod',
+                    'creator',
+                    'poster',
+                ]),
+            ]);
+        });
+    }
 }

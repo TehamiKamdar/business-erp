@@ -16,6 +16,7 @@ class FiscalYear extends Model
         'name',
         'start_date',
         'end_date',
+        'period_type',
         'is_current',
         'status',
     ];
