@@ -110,7 +110,8 @@ class ChartOfAccountSeeder extends Seeder
             ['5260', 'Freight Outward', 'expense', 'operating_expense', 'debit', '5200', false, true],
             ['5270', 'Bank Charges', 'expense', 'operating_expense', 'debit', '5200', false, true],
             ['5280', 'Depreciation Expense', 'expense', 'operating_expense', 'debit', '5200', false, true],
-
+            ['5290', 'Purchase Price Variance', 'expense', 'operating_expense', 'debit', '5200', false, false],
+            
             ['5300', 'Other Expenses', 'expense', 'other_expense', 'debit', '5000', false, true],
             ['5310', 'Loss on Foreign Exchange', 'expense', 'other_expense', 'debit', '5300', false, true],
         ];

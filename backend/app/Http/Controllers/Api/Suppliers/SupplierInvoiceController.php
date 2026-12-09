@@ -3,11 +3,16 @@
 namespace App\Http\Controllers\Api\Suppliers;
 
 use App\Http\Controllers\Controller;
+use App\Models\AccountingPeriod;
+use App\Models\ChartOfAccount;
+use App\Models\FiscalYear;
 use App\Models\GoodsReceipt;
 use App\Models\GoodsReceiptItem;
+use App\Models\JournalEntry;
 use App\Models\SupplierInvoice;
 use App\Models\SupplierInvoiceItem;
 use App\Services\AuditService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -523,6 +528,388 @@ class SupplierInvoiceController extends Controller
                     'items.unit',
                     'items.goodsReceiptItem',
                 ]),
+            ]);
+        });
+    }
+
+    public function post(string $id)
+    {
+        return DB::transaction(function () use ($id) {
+
+            $branchIds = auth()->user()->branches()
+                ->pluck('branches.id');
+
+            $companyIds = auth()->user()->branches()
+                ->pluck('company_id')
+                ->unique()
+                ->values();
+
+            abort_if($companyIds->count() !== 1, 403, 'Company context not found.');
+
+            $companyId = $companyIds->first();
+
+            $invoice = SupplierInvoice::where('id', $id)
+                ->whereIn('branch_id', $branchIds)
+                ->whereHas('branch', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId);
+                })
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Branch access is checked separately below.
+            if (!$invoice) {
+                $invoice = SupplierInvoice::where('id', $id)
+                    ->whereIn('branch_id', $branchIds)
+                    ->whereHas('branch', function ($query) use ($companyId) {
+                        $query->where('company_id', $companyId);
+                    })
+                    ->lockForUpdate()
+                    ->firstOrFail();
+            }
+
+            abort_unless(
+                $invoice->status === 'draft',
+                422,
+                'Only draft supplier invoices can be posted.'
+            );
+
+            $items = $invoice->items()
+                ->where('is_removed', false)
+                ->lockForUpdate()
+                ->get();
+
+            abort_if($items->isEmpty(), 422, 'Supplier invoice has no active items.');
+
+            $goodsReceipt = GoodsReceipt::where('id', $invoice->goods_receipt_id)
+                ->whereHas('purchaseOrder', function ($query) use ($companyId) {
+                    $query->whereHas('branch', function ($branchQuery) use ($companyId) {
+                        $branchQuery->where('company_id', $companyId);
+                    });
+                })
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_unless(
+                $goodsReceipt->status === 'posted',
+                422,
+                'Supplier invoice can only be posted against a posted goods receipt.'
+            );
+
+            // Revalidate GRN quantities and calculate original GRN valuation.
+            $grnValue = 0;
+            $subtotal = 0;
+            $discountAmount = 0;
+            $taxAmount = 0;
+            $totalAmount = 0;
+
+            foreach ($items as $item) {
+
+                abort_if(
+                    !$item->goods_receipt_item_id,
+                    422,
+                    'Every supplier invoice item must be linked to a goods receipt item.'
+                );
+
+                $receiptItem = GoodsReceiptItem::where('id', $item->goods_receipt_item_id)
+                    ->where('goods_receipt_id', $goodsReceipt->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                abort_if(
+                    $receiptItem->is_removed,
+                    422,
+                    'A linked goods receipt item has been removed.'
+                );
+
+                abort_unless(
+                    $receiptItem->product_id === $item->product_id &&
+                    $receiptItem->unit_id === $item->unit_id,
+                    422,
+                    'Supplier invoice item does not match its goods receipt item.'
+                );
+
+                // Include other invoices' active items, but exclude this invoice.
+                $alreadyInvoicedQuantity = SupplierInvoiceItem::where(
+                        'goods_receipt_item_id',
+                        $receiptItem->id
+                    )
+                    ->where('is_removed', false)
+                    ->where('supplier_invoice_id', '!=', $invoice->id)
+                    ->whereHas('supplierInvoice', function ($query) {
+                        $query->where('status', '!=', 'cancelled');
+                    })
+                    ->sum('quantity');
+
+                $remainingQuantity = (float) $receiptItem->received_quantity
+                    - (float) $alreadyInvoicedQuantity;
+
+                abort_if(
+                    (float) $item->quantity > $remainingQuantity,
+                    422,
+                    "Invoiced quantity exceeds the remaining GRN quantity for product {$item->product_id}."
+                );
+
+                $quantity = (float) $item->quantity;
+                $invoiceUnitCost = (float) $item->unit_cost;
+                $grnUnitCost = (float) $receiptItem->unit_cost;
+
+                $grossAmount = $quantity * $invoiceUnitCost;
+                $itemDiscount = (float) $item->discount_amount;
+                $itemTax = (float) $item->tax_amount;
+
+                abort_if(
+                    $itemDiscount > $grossAmount,
+                    422,
+                    'Item discount cannot exceed its gross amount.'
+                );
+
+                $subtotal += $grossAmount;
+                $discountAmount += $itemDiscount;
+                $taxAmount += $itemTax;
+
+                $totalAmount += $grossAmount - $itemDiscount + $itemTax;
+
+                // GRNI must be cleared using the original GRN valuation.
+                $grnValue += $quantity * $grnUnitCost;
+            }
+
+            $subtotal = round($subtotal, 2);
+            $discountAmount = round($discountAmount, 2);
+            $taxAmount = round($taxAmount, 2);
+            $totalAmount = round($totalAmount, 2);
+            $grnValue = round($grnValue, 2);
+
+            abort_if($totalAmount <= 0, 422, 'Supplier invoice total must be greater than zero.');
+
+            // Net invoice goods value after discount, excluding recoverable tax.
+            $invoiceGoodsValue = round($subtotal - $discountAmount, 2);
+
+            // Positive = additional expense; negative = price gain/discount.
+            $priceVariance = round($invoiceGoodsValue - $grnValue, 2);
+
+            $invoiceDate = Carbon::parse($invoice->invoice_date)->toDateString();
+
+            $fiscalYear = FiscalYear::where('company_id', $companyId)
+                ->where('status', 'open')
+                ->where('start_date', '<=', $invoiceDate)
+                ->where('end_date', '>=', $invoiceDate)
+                ->lockForUpdate()
+                ->first();
+
+            abort_unless(
+                $fiscalYear !== null,
+                422,
+                'No open fiscal year found for this supplier invoice date.'
+            );
+
+            $period = AccountingPeriod::where('fiscal_year_id', $fiscalYear->id)
+                ->where('status', 'open')
+                ->where('start_date', '<=', $invoiceDate)
+                ->where('end_date', '>=', $invoiceDate)
+                ->first();
+
+            abort_unless(
+                $period !== null,
+                422,
+                'No open accounting period found for this supplier invoice date.'
+            );
+
+            // Prevent duplicate journal entries for this supplier invoice.
+            $sourceType = $invoice->getMorphClass();
+
+            $existingEntry = JournalEntry::where('company_id', $companyId)
+                ->where('source_type', $sourceType)
+                ->where('source_id', $invoice->id)
+                ->exists();
+
+            abort_if(
+                $existingEntry,
+                422,
+                'Accounting journal entry already exists for this supplier invoice.'
+            );
+
+            $accounts = ChartOfAccount::where('company_id', $companyId)
+                ->whereIn('account_code', ['1140', '2111', '2160', '5290'])
+                ->where('status', true)
+                ->get()
+                ->keyBy('account_code');
+
+            foreach (['1140', '2111', '2160', '5290'] as $code) {
+                abort_unless(
+                    $accounts->has($code),
+                    422,
+                    "Required accounting account {$code} is missing or inactive."
+                );
+            }
+
+            foreach (['1140', '2111', '2160'] as $code) {
+                abort_unless(
+                    $accounts[$code]->is_control_account,
+                    422,
+                    "Account {$code} must be configured as a control account."
+                );
+            }
+
+            abort_if(
+                $accounts['5290']->is_control_account,
+                422,
+                'Purchase Price Variance must not be a control account.'
+            );
+
+            // Generate journal entry number.
+            $year = Carbon::parse($fiscalYear->start_date)->format('Y');
+            $prefix = "JE-{$year}-";
+
+            $lastSequence = DB::table('journal_entries')
+                ->where('company_id', $companyId)
+                ->where('entry_number', 'like', $prefix . '%')
+                ->selectRaw("
+                    COALESCE(
+                        MAX(CAST(SUBSTRING_INDEX(entry_number, '-', -1) AS UNSIGNED)),
+                        0
+                    ) as max_sequence
+                ")
+                ->value('max_sequence');
+
+            $entryNumber = $prefix . str_pad(
+                ((int) $lastSequence) + 1,
+                4,
+                '0',
+                STR_PAD_LEFT
+            );
+
+            $journalEntry = JournalEntry::create([
+                'company_id' => $companyId,
+                'branch_id' => $invoice->branch_id,
+                'fiscal_year_id' => $fiscalYear->id,
+                'accounting_period_id' => $period->id,
+                'entry_number' => $entryNumber,
+                'entry_date' => $invoiceDate,
+                'reference_number' => $invoice->supplier_invoice_number
+                    ?: $invoice->invoice_number,
+                'description' => 'Supplier invoice posted.',
+                'source_type' => $sourceType,
+                'source_id' => $invoice->id,
+                'status' => 'posted',
+                'total_debit' => $totalAmount,
+                'total_credit' => $totalAmount,
+                'created_by' => auth()->id(),
+                'posted_by' => auth()->id(),
+                'posted_at' => now(),
+            ]);
+
+            $lines = [];
+            $lineNumber = 1;
+
+            // Debit: GRNI at original GRN valuation.
+            if ($grnValue > 0) {
+                $lines[] = [
+                    'journal_entry_id' => $journalEntry->id,
+                    'chart_of_account_id' => $accounts['2160']->id,
+                    'line_number' => $lineNumber++,
+                    'description' => 'Clear goods received not invoiced.',
+                    'debit' => $grnValue,
+                    'credit' => 0,
+                ];
+            }
+
+            // Debit or credit: Purchase Price Variance.
+            if ($priceVariance > 0) {
+                $lines[] = [
+                    'journal_entry_id' => $journalEntry->id,
+                    'chart_of_account_id' => $accounts['5290']->id,
+                    'line_number' => $lineNumber++,
+                    'description' => 'Purchase price variance.',
+                    'debit' => $priceVariance,
+                    'credit' => 0,
+                ];
+            } elseif ($priceVariance < 0) {
+                $lines[] = [
+                    'journal_entry_id' => $journalEntry->id,
+                    'chart_of_account_id' => $accounts['5290']->id,
+                    'line_number' => $lineNumber++,
+                    'description' => 'Purchase price variance.',
+                    'debit' => 0,
+                    'credit' => abs($priceVariance),
+                ];
+            }
+
+            // Debit: Recoverable input tax.
+            if ($taxAmount > 0) {
+                $lines[] = [
+                    'journal_entry_id' => $journalEntry->id,
+                    'chart_of_account_id' => $accounts['1140']->id,
+                    'line_number' => $lineNumber++,
+                    'description' => 'Recoverable input tax on supplier invoice.',
+                    'debit' => $taxAmount,
+                    'credit' => 0,
+                ];
+            }
+
+            // Credit: Supplier payable.
+            $lines[] = [
+                'journal_entry_id' => $journalEntry->id,
+                'chart_of_account_id' => $accounts['2111']->id,
+                'line_number' => $lineNumber,
+                'description' => 'Supplier payable.',
+                'debit' => 0,
+                'credit' => $totalAmount,
+            ];
+
+            $totalDebit = round(array_sum(array_column($lines, 'debit')), 2);
+            $totalCredit = round(array_sum(array_column($lines, 'credit')), 2);
+
+            abort_if(
+                $totalDebit !== $totalCredit,
+                422,
+                'Supplier invoice journal entry is not balanced.'
+            );
+
+            $journalEntry->lines()->createMany($lines);
+
+            // Update invoice totals and status.
+            $oldValues = $invoice->only([
+                'status',
+                'subtotal',
+                'discount_amount',
+                'tax_amount',
+                'total_amount',
+                'balance_amount',
+            ]);
+
+            $invoice->update([
+                'subtotal' => $subtotal,
+                'discount_amount' => $discountAmount,
+                'tax_amount' => $taxAmount,
+                'total_amount' => $totalAmount,
+                'balance_amount' => round($totalAmount - (float) $invoice->paid_amount, 2),
+                'status' => 'posted',
+            ]);
+
+            app(AuditService::class)->log(
+                $invoice,
+                'posted',
+                $oldValues,
+                [
+                    'status' => 'posted',
+                    'journal_entry_id' => $journalEntry->id,
+                    'total_amount' => $totalAmount,
+                ]
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Supplier invoice posted successfully.',
+                'data' => $invoice->fresh()->load([
+                    'supplier',
+                    'branch',
+                    'purchaseOrder',
+                    'goodsReceipt',
+                    'items.product',
+                    'items.unit',
+                    'items.goodsReceiptItem',
+                ]),
+                'journal_entry' => $journalEntry->load('lines'),
             ]);
         });
     }

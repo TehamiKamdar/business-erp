@@ -68,4 +68,7 @@ Route::prefix('supplier-invoices')->group(function () {
 
     Route::put('/{id}', [SupplierInvoiceController::class, 'update'])
         ->middleware('permission:supplier_invoices.edit');
+
+    Route::patch('/{id}/post', [SupplierInvoiceController::class, 'post'])
+        ->middleware('permission:supplier_invoices.post');
 });

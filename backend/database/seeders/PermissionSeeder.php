@@ -358,6 +358,7 @@ class PermissionSeeder extends Seeder
                 'create',
                 'edit',
                 'submit',
+                'post   ',
                 'approve',
                 'reject',
                 'cancel',
