@@ -11,6 +11,7 @@ class SupplierInvoiceItem extends Model
 
     protected $fillable = [
         'supplier_invoice_id',
+        'goods_receipt_item_id',
         'product_id',
         'unit_id',
         'quantity',
@@ -18,6 +19,7 @@ class SupplierInvoiceItem extends Model
         'discount_amount',
         'tax_amount',
         'total_amount',
+        'is_removed',
         'notes',
     ];
 
@@ -29,6 +31,7 @@ class SupplierInvoiceItem extends Model
             'discount_amount' => 'decimal:2',
             'tax_amount' => 'decimal:2',
             'total_amount' => 'decimal:2',
+            'is_removed' => 'boolean',
         ];
     }
 
@@ -45,5 +48,10 @@ class SupplierInvoiceItem extends Model
     public function unit()
     {
         return $this->belongsTo(Unit::class);
+    }
+
+    public function goodsReceiptItem()
+    {
+        return $this->belongsTo(GoodsReceiptItem::class);
     }
 }

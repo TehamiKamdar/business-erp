@@ -52,4 +52,9 @@ class GoodsReceiptItem extends Model
     {
         return $this->belongsTo(Unit::class);
     }
+
+    public function supplierInvoiceItems()
+    {
+        return $this->hasMany(SupplierInvoiceItem::class);
+    }
 }

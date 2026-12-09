@@ -168,13 +168,6 @@ class ProductUnitController extends Controller
 
         $productUnit = $product->productUnits()->findOrFail($id);
 
-        if ($productUnit->is_base_unit) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Base unit cannot be modified here.',
-            ], 422);
-        }
-
         $validated = $request->validate([
             'unit_id' => [
                 'sometimes',

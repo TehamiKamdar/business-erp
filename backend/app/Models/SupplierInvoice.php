@@ -13,6 +13,7 @@ class SupplierInvoice extends Model
         'supplier_id',
         'purchase_order_id',
         'goods_receipt_id',
+        'goods_receipt_item_id',
         'branch_id',
         'invoice_number',
         'supplier_invoice_number',
@@ -57,6 +58,11 @@ class SupplierInvoice extends Model
     public function goodsReceipt()
     {
         return $this->belongsTo(GoodsReceipt::class);
+    }
+
+    public function goodsReceiptItem()
+    {
+        return $this->belongsTo(GoodsReceiptItem::class);
     }
 
     public function branch()

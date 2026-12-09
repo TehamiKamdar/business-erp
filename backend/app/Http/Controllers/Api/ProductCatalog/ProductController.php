@@ -117,7 +117,9 @@ class ProductController extends Controller
                 'nullable',
                 'numeric',
                 'min:0',
-            ]
+            ],
+
+            'is_purchase_unit' => ['sometimes', 'boolean'],
         ]);
 
         $product = DB::transaction(function () use ($validated, $companyId) {
@@ -138,7 +140,7 @@ class ProductController extends Controller
                 'unit_id' => $validated['base_unit_id'],
                 'conversion_factor' => 1,
                 'is_base_unit' => true,
-                'is_purchase_unit' => false,
+                'is_purchase_unit' => $validated['is_purchase_unit'] ?? false,
                 'is_sale_unit' => true,
                 'status' => 'active',
             ]);

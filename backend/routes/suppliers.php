@@ -1,7 +1,8 @@
 <?php
 
-use App\Http\Controllers\Api\Suppliers\SupplierController;
 use App\Http\Controllers\Api\Suppliers\SupplierAddressController;
+use App\Http\Controllers\Api\Suppliers\SupplierController;
+use App\Http\Controllers\Api\Suppliers\SupplierInvoiceController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('suppliers')->group(function () {
@@ -50,4 +51,21 @@ Route::prefix('suppliers')->group(function () {
             Route::delete('/{id}', [SupplierAddressController::class, 'destroy'])
                 ->middleware('permission:suppliers.edit');
         });
+});
+
+Route::prefix('supplier-invoices')->group(function () {
+    Route::get('/', [SupplierInvoiceController::class, 'index'])
+        ->middleware('permission:supplier_invoices.view');
+
+    Route::post('/', [SupplierInvoiceController::class, 'store'])
+        ->middleware('permission:supplier_invoices.create');
+
+    Route::get('/{id}', [SupplierInvoiceController::class, 'show'])
+        ->middleware('permission:supplier_invoices.view');
+
+    Route::delete('/{id}/items/{itemId}', [SupplierInvoiceController::class, 'removeItem'])
+        ->middleware('permission:supplier_invoices.edit');
+
+    Route::put('/{id}', [SupplierInvoiceController::class, 'update'])
+        ->middleware('permission:supplier_invoices.edit');
 });
