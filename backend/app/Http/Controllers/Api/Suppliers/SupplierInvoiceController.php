@@ -464,6 +464,372 @@ class SupplierInvoiceController extends Controller
         });
     }
 
+    public function updateItem(Request $request, string $invoiceId, string $itemId)
+    {
+        $validated = $request->validate([
+            'quantity' => ['sometimes', 'required', 'numeric', 'gt:0'],
+            'unit_cost' => ['sometimes', 'required', 'numeric', 'min:0'],
+            'discount_amount' => ['sometimes', 'required', 'numeric', 'min:0'],
+            'tax_amount' => ['sometimes', 'required', 'numeric', 'min:0'],
+            'notes' => ['sometimes', 'nullable', 'string'],
+        ]);
+
+        abort_if(empty($validated), 422, 'At least one field is required.');
+
+        $branchIds = auth()->user()->branches()->pluck('branches.id');
+
+        return DB::transaction(function () use (
+            $validated,
+            $invoiceId,
+            $itemId,
+            $branchIds
+        ) {
+
+            $invoice = SupplierInvoice::whereIn('branch_id', $branchIds)
+                ->lockForUpdate()
+                ->findOrFail($invoiceId);
+
+            abort_unless(
+                $invoice->status === 'draft',
+                422,
+                'Only draft invoices can be edited.'
+            );
+
+            $item = SupplierInvoiceItem::where('supplier_invoice_id', $invoice->id)
+                ->where('id', $itemId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_if($item->is_removed, 422, 'Removed invoice items cannot be edited.');
+
+            $oldValues = $item->only([
+                'quantity',
+                'unit_cost',
+                'discount_amount',
+                'tax_amount',
+                'total_amount',
+                'notes',
+            ]);
+
+            $quantity = (float) ($validated['quantity'] ?? $item->quantity);
+            $unitCost = (float) ($validated['unit_cost'] ?? $item->unit_cost);
+            $discountAmount = (float) ($validated['discount_amount'] ?? $item->discount_amount);
+            $taxAmount = (float) ($validated['tax_amount'] ?? $item->tax_amount);
+
+            $grossAmount = round($quantity * $unitCost, 2);
+
+            abort_if(
+                $discountAmount > $grossAmount,
+                422,
+                'Discount cannot exceed the item gross amount.'
+            );
+
+            $totalAmount = round(
+                $grossAmount - $discountAmount + $taxAmount,
+                2
+            );
+
+            // Revalidate quantity against the linked GRN item.
+            $receiptItem = GoodsReceiptItem::where('id', $item->goods_receipt_item_id)
+                ->where('goods_receipt_id', $invoice->goods_receipt_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_if(
+                $receiptItem->is_removed,
+                422,
+                'Linked goods receipt item has been removed.'
+            );
+
+            // Other active invoices' quantities, excluding this invoice.
+            $alreadyInvoicedQuantity = SupplierInvoiceItem::where(
+                    'goods_receipt_item_id',
+                    $receiptItem->id
+                )
+                ->where('is_removed', false)
+                ->where('supplier_invoice_id', '!=', $invoice->id)
+                ->whereHas('supplierInvoice', function ($query) {
+                    $query->where('status', '!=', 'cancelled');
+                })
+                ->sum('quantity');
+
+            // Other active items in the same draft invoice.
+            $otherInvoiceQuantity = SupplierInvoiceItem::where(
+                    'supplier_invoice_id',
+                    $invoice->id
+                )
+                ->where('goods_receipt_item_id', $receiptItem->id)
+                ->where('is_removed', false)
+                ->where('id', '!=', $item->id)
+                ->sum('quantity');
+
+            $remainingQuantity = (float) $receiptItem->received_quantity
+                - (float) $alreadyInvoicedQuantity
+                - (float) $otherInvoiceQuantity;
+
+            abort_if(
+                $quantity > $remainingQuantity,
+                422,
+                'Quantity exceeds the remaining uninvoiced GRN quantity.'
+            );
+
+            $item->update([
+                'quantity' => $quantity,
+                'unit_cost' => $unitCost,
+                'discount_amount' => $discountAmount,
+                'tax_amount' => $taxAmount,
+                'total_amount' => $totalAmount,
+                'notes' => $validated['notes'] ?? $item->notes,
+            ]);
+
+            // Recalculate invoice totals.
+            $activeItems = $invoice->items()
+                ->where('is_removed', false)
+                ->get();
+
+            $subtotal = 0;
+            $totalDiscount = 0;
+            $totalTax = 0;
+            $invoiceTotal = 0;
+
+            foreach ($activeItems as $activeItem) {
+                $subtotal += (float) $activeItem->quantity
+                    * (float) $activeItem->unit_cost;
+
+                $totalDiscount += (float) $activeItem->discount_amount;
+                $totalTax += (float) $activeItem->tax_amount;
+                $invoiceTotal += (float) $activeItem->total_amount;
+            }
+
+            $subtotal = round($subtotal, 2);
+            $totalDiscount = round($totalDiscount, 2);
+            $totalTax = round($totalTax, 2);
+            $invoiceTotal = round($invoiceTotal, 2);
+
+            $invoice->update([
+                'subtotal' => $subtotal,
+                'discount_amount' => $totalDiscount,
+                'tax_amount' => $totalTax,
+                'total_amount' => $invoiceTotal,
+                'balance_amount' => round(
+                    $invoiceTotal - (float) $invoice->paid_amount,
+                    2
+                ),
+            ]);
+
+            app(AuditService::class)->log(
+                $item,
+                'updated',
+                $oldValues,
+                $item->fresh()->only([
+                    'quantity',
+                    'unit_cost',
+                    'discount_amount',
+                    'tax_amount',
+                    'total_amount',
+                    'notes',
+                ])
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Supplier invoice item updated successfully.',
+                'data' => $invoice->fresh()->load(
+                    'items.product',
+                    'items.unit',
+                    'items.goodsReceiptItem'
+                ),
+            ]);
+        });
+    }
+
+    public function addItem(Request $request, string $invoiceId)
+    {
+        $validated = $request->validate([
+            'goods_receipt_item_id' => [
+                'required',
+                'uuid',
+                'exists:goods_receipt_items,id',
+            ],
+            'quantity' => ['required', 'numeric', 'gt:0'],
+            'unit_cost' => ['required', 'numeric', 'min:0'],
+            'discount_amount' => ['nullable', 'numeric', 'min:0'],
+            'tax_amount' => ['nullable', 'numeric', 'min:0'],
+            'notes' => ['nullable', 'string'],
+        ]);
+
+        $branchIds = auth()->user()->branches()->pluck('branches.id');
+
+        return DB::transaction(function () use (
+            $validated,
+            $invoiceId,
+            $branchIds
+        ) {
+
+            $invoice = SupplierInvoice::whereIn('branch_id', $branchIds)
+                ->lockForUpdate()
+                ->findOrFail($invoiceId);
+
+            abort_unless(
+                $invoice->status === 'draft',
+                422,
+                'Only draft invoices can be edited.'
+            );
+
+            abort_if(
+                !$invoice->goods_receipt_id,
+                422,
+                'Supplier invoice is not linked to a goods receipt.'
+            );
+
+            $goodsReceipt = GoodsReceipt::where('id', $invoice->goods_receipt_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_unless(
+                $goodsReceipt->status === 'posted',
+                422,
+                'Items can only be added from a posted goods receipt.'
+            );
+
+            $receiptItem = GoodsReceiptItem::where('id', $validated['goods_receipt_item_id'])
+                ->where('goods_receipt_id', $goodsReceipt->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_if(
+                $receiptItem->is_removed,
+                422,
+                'Goods receipt item has been removed.'
+            );
+
+            $quantity = (float) $validated['quantity'];
+            $unitCost = (float) $validated['unit_cost'];
+
+            $discountAmount = round(
+                (float) ($validated['discount_amount'] ?? 0),
+                2
+            );
+
+            $taxAmount = round(
+                (float) ($validated['tax_amount'] ?? 0),
+                2
+            );
+
+            // Calculate quantities already invoiced in other invoices.
+            $alreadyInvoicedQuantity = SupplierInvoiceItem::where(
+                    'goods_receipt_item_id',
+                    $receiptItem->id
+                )
+                ->where('is_removed', false)
+                ->whereHas('supplierInvoice', function ($query) use ($invoice) {
+                    $query->where('status', '!=', 'cancelled')
+                        ->where('id', '!=', $invoice->id);
+                })
+                ->sum('quantity');
+
+            // Include existing active items in the current draft invoice.
+            $currentInvoiceQuantity = SupplierInvoiceItem::where(
+                    'supplier_invoice_id',
+                    $invoice->id
+                )
+                ->where('goods_receipt_item_id', $receiptItem->id)
+                ->where('is_removed', false)
+                ->sum('quantity');
+
+            $remainingQuantity = (float) $receiptItem->received_quantity
+                - (float) $alreadyInvoicedQuantity
+                - (float) $currentInvoiceQuantity;
+
+            abort_if(
+                $quantity > $remainingQuantity,
+                422,
+                'Quantity exceeds the remaining uninvoiced GRN quantity.'
+            );
+
+            $grossAmount = round($quantity * $unitCost, 2);
+
+            abort_if(
+                $discountAmount > $grossAmount,
+                422,
+                'Discount cannot exceed the item gross amount.'
+            );
+
+            $totalAmount = round(
+                $grossAmount - $discountAmount + $taxAmount,
+                2
+            );
+
+            // Create invoice item using product and unit from GRN.
+            $item = SupplierInvoiceItem::create([
+                'supplier_invoice_id' => $invoice->id,
+                'goods_receipt_item_id' => $receiptItem->id,
+                'product_id' => $receiptItem->product_id,
+                'unit_id' => $receiptItem->unit_id,
+                'quantity' => $quantity,
+                'unit_cost' => $unitCost,
+                'discount_amount' => $discountAmount,
+                'tax_amount' => $taxAmount,
+                'total_amount' => $totalAmount,
+                'notes' => $validated['notes'] ?? null,
+                'is_removed' => false,
+            ]);
+
+            // Recalculate invoice totals.
+            $activeItems = $invoice->items()
+                ->where('is_removed', false)
+                ->get();
+
+            $subtotal = 0;
+            $totalDiscount = 0;
+            $totalTax = 0;
+            $invoiceTotal = 0;
+
+            foreach ($activeItems as $activeItem) {
+
+                $subtotal += (float) $activeItem->quantity
+                    * (float) $activeItem->unit_cost;
+
+                $totalDiscount += (float) $activeItem->discount_amount;
+                $totalTax += (float) $activeItem->tax_amount;
+                $invoiceTotal += (float) $activeItem->total_amount;
+            }
+
+            $subtotal = round($subtotal, 2);
+            $totalDiscount = round($totalDiscount, 2);
+            $totalTax = round($totalTax, 2);
+            $invoiceTotal = round($invoiceTotal, 2);
+
+            $invoice->update([
+                'subtotal' => $subtotal,
+                'discount_amount' => $totalDiscount,
+                'tax_amount' => $totalTax,
+                'total_amount' => $invoiceTotal,
+                'balance_amount' => round(
+                    $invoiceTotal - (float) $invoice->paid_amount,
+                    2
+                ),
+            ]);
+
+            app(AuditService::class)->log(
+                $item,
+                'created',
+                [],
+                $item->toArray()
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Supplier invoice item added successfully.',
+                'data' => $invoice->fresh()->load(
+                    'items.product',
+                    'items.unit',
+                    'items.goodsReceiptItem'
+                ),
+            ], 201);
+        });
+    }
+
     public function update(Request $request, string $id)
     {
         $validated = $request->validate([
@@ -910,6 +1276,267 @@ class SupplierInvoiceController extends Controller
                     'items.goodsReceiptItem',
                 ]),
                 'journal_entry' => $journalEntry->load('lines'),
+            ]);
+        });
+    }
+
+
+    public function cancel(string $id)
+    {
+        return DB::transaction(function () use ($id) {
+
+            $branchIds = auth()->user()->branches()
+                ->pluck('branches.id');
+
+            $companyIds = auth()->user()->branches()
+                ->pluck('company_id')
+                ->unique()
+                ->values();
+
+            abort_if($companyIds->count() !== 1, 403, 'Company context not found.');
+
+            $companyId = $companyIds->first();
+
+            $invoice = SupplierInvoice::where('id', $id)
+                ->whereIn('branch_id', $branchIds)
+                ->whereHas('branch', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId);
+                })
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_if(
+                $invoice->status === 'cancelled',
+                422,
+                'Supplier invoice is already cancelled.'
+            );
+
+            abort_unless(
+                in_array($invoice->status, ['draft', 'posted'], true),
+                422,
+                'Only draft or unpaid posted invoices can be cancelled.'
+            );
+
+            abort_if(
+                (float) $invoice->paid_amount > 0,
+                422,
+                'Supplier invoice with payments cannot be cancelled.'
+            );
+
+            $oldValues = $invoice->only([
+                'status',
+                'paid_amount',
+                'balance_amount',
+            ]);
+
+            $reversalEntry = null;
+
+            // Draft invoice: no accounting reversal required.
+            if ($invoice->status === 'posted') {
+
+                $sourceType = $invoice->getMorphClass();
+
+                // Find the original posted journal entry.
+                $originalEntry = JournalEntry::where('company_id', $companyId)
+                    ->where('source_type', $sourceType)
+                    ->where('source_id', $invoice->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                abort_unless(
+                    $originalEntry !== null,
+                    422,
+                    'Original accounting journal entry not found.'
+                );
+
+                abort_unless(
+                    $originalEntry->status === 'posted',
+                    422,
+                    'Original journal entry is not posted.'
+                );
+
+                $originalLines = $originalEntry->lines()
+                    ->lockForUpdate()
+                    ->get();
+
+                abort_if(
+                    $originalLines->isEmpty(),
+                    422,
+                    'Original journal entry has no lines.'
+                );
+
+                // Prevent duplicate reversal.
+                $reversalSourceType = $originalEntry->getMorphClass();
+
+                $existingReversal = JournalEntry::where('company_id', $companyId)
+                    ->where('source_type', $reversalSourceType)
+                    ->where('source_id', $originalEntry->id)
+                    ->exists();
+
+                abort_if(
+                    $existingReversal,
+                    422,
+                    'Reversal journal entry already exists.'
+                );
+
+                // Use cancellation date for the reversal.
+                $reversalDate = now()->toDateString();
+
+                $fiscalYear = FiscalYear::where('company_id', $companyId)
+                    ->where('status', 'open')
+                    ->where('start_date', '<=', $reversalDate)
+                    ->where('end_date', '>=', $reversalDate)
+                    ->lockForUpdate()
+                    ->first();
+
+                abort_unless(
+                    $fiscalYear !== null,
+                    422,
+                    'No open fiscal year found for cancellation date.'
+                );
+
+                $period = AccountingPeriod::where('fiscal_year_id', $fiscalYear->id)
+                    ->where('status', 'open')
+                    ->where('start_date', '<=', $reversalDate)
+                    ->where('end_date', '>=', $reversalDate)
+                    ->first();
+
+                abort_unless(
+                    $period !== null,
+                    422,
+                    'No open accounting period found for cancellation date.'
+                );
+
+                // Generate reversal journal entry number.
+                $year = Carbon::parse($fiscalYear->start_date)->format('Y');
+                $prefix = "JE-{$year}-";
+
+                $lastSequence = DB::table('journal_entries')
+                    ->where('company_id', $companyId)
+                    ->where('entry_number', 'like', $prefix . '%')
+                    ->selectRaw("
+                        COALESCE(
+                            MAX(CAST(SUBSTRING_INDEX(entry_number, '-', -1) AS UNSIGNED)),
+                            0
+                        ) as max_sequence
+                    ")
+                    ->value('max_sequence');
+
+                $entryNumber = $prefix . str_pad(
+                    ((int) $lastSequence) + 1,
+                    4,
+                    '0',
+                    STR_PAD_LEFT
+                );
+
+                // Calculate reversed totals.
+                $reversalDebit = round(
+                    (float) $originalEntry->total_credit,
+                    2
+                );
+
+                $reversalCredit = round(
+                    (float) $originalEntry->total_debit,
+                    2
+                );
+
+                $reversalEntry = JournalEntry::create([
+                    'company_id' => $companyId,
+                    'branch_id' => $originalEntry->branch_id,
+                    'fiscal_year_id' => $fiscalYear->id,
+                    'accounting_period_id' => $period->id,
+                    'entry_number' => $entryNumber,
+                    'entry_date' => $reversalDate,
+                    'reference_number' => $originalEntry->entry_number,
+                    'description' => 'Reversal of supplier invoice journal entry.',
+                    'source_type' => $reversalSourceType,
+                    'source_id' => $originalEntry->id,
+                    'status' => 'posted',
+                    'total_debit' => $reversalDebit,
+                    'total_credit' => $reversalCredit,
+                    'created_by' => auth()->id(),
+                    'posted_by' => auth()->id(),
+                    'posted_at' => now(),
+                ]);
+
+                // Reverse every original journal entry line.
+                $reversalLines = [];
+                $lineNumber = 1;
+
+                foreach ($originalLines as $line) {
+                    $reversalLines[] = [
+                        'journal_entry_id' => $reversalEntry->id,
+                        'chart_of_account_id' => $line->chart_of_account_id,
+                        'line_number' => $lineNumber++,
+                        'description' => 'Reversal: ' . $line->description,
+                        'debit' => $line->credit,
+                        'credit' => $line->debit,
+                    ];
+                }
+
+                $actualDebit = round(
+                    array_sum(array_column($reversalLines, 'debit')),
+                    2
+                );
+
+                $actualCredit = round(
+                    array_sum(array_column($reversalLines, 'credit')),
+                    2
+                );
+
+                abort_if(
+                    abs($actualDebit - $actualCredit) > 0.01,
+                    422,
+                    'Reversal journal entry is not balanced.'
+                );
+
+                $reversalEntry->lines()->createMany($reversalLines);
+
+                app(AuditService::class)->log(
+                    $reversalEntry,
+                    'posted',
+                    [],
+                    [
+                        'status' => 'posted',
+                        'entry_number' => $reversalEntry->entry_number,
+                        'original_journal_entry_id' => $originalEntry->id,
+                        'source_type' => $reversalEntry->source_type,
+                        'source_id' => $reversalEntry->source_id,
+                        'total_debit' => $reversalDebit,
+                        'total_credit' => $reversalCredit,
+                    ]
+                );
+            }
+
+            // Cancel invoice after successful reversal.
+            $invoice->update([
+                'status' => 'cancelled',
+                'balance_amount' => 0,
+            ]);
+
+            app(AuditService::class)->log(
+                $invoice,
+                'cancelled',
+                $oldValues,
+                [
+                    'status' => 'cancelled',
+                    'reversal_journal_entry_id' => $reversalEntry?->id,
+                ]
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Supplier invoice cancelled successfully.',
+                'data' => $invoice->fresh()->load([
+                    'supplier',
+                    'branch',
+                    'purchaseOrder',
+                    'goodsReceipt',
+                    'items.product',
+                    'items.unit',
+                    'items.goodsReceiptItem',
+                ]),
+                'reversal_journal_entry' => $reversalEntry?->load('lines'),
             ]);
         });
     }
