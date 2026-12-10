@@ -79,4 +79,10 @@ class SupplierInvoice extends Model
     {
         return $this->belongsTo(User::class, 'created_by');
     }
+
+    public function statusHistories()
+    {
+        return $this->hasMany(SupplierInvoiceStatusHistory::class)
+            ->orderBy('created_at', 'desc');
+    }
 }

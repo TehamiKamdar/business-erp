@@ -80,4 +80,7 @@ Route::prefix('supplier-invoices')->group(function () {
 
     Route::patch('/{id}/cancel', [SupplierInvoiceController::class, 'cancel'])
         ->middleware('permission:supplier_invoices.cancel');
+
+    Route::get('/{id}/print', [SupplierInvoiceController::class, 'print'])
+        ->middleware('permission:supplier_invoices.print');
 });

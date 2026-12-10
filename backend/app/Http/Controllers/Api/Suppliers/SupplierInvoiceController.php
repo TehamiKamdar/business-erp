@@ -11,6 +11,7 @@ use App\Models\GoodsReceiptItem;
 use App\Models\JournalEntry;
 use App\Models\SupplierInvoice;
 use App\Models\SupplierInvoiceItem;
+use App\Models\SupplierInvoiceStatusHistory;
 use App\Services\AuditService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -18,18 +19,46 @@ use Illuminate\Support\Facades\DB;
 
 class SupplierInvoiceController extends Controller
 {
-    public function index(Request $request)
+    private function companyId(): string
     {
-        $branchIds = auth()->user()
-            ->branches()
-            ->pluck('branches.id');
-
         $companyIds = auth()->user()
             ->branches()
             ->pluck('company_id')
-            ->unique();
+            ->unique()
+            ->values();
 
         abort_if($companyIds->count() !== 1, 403, 'Company context not found.');
+
+        return $companyIds->first();
+    }
+
+    private function branchIds()
+    {
+        return auth()->user()
+            ->branches()
+            ->pluck('branches.id');
+    }
+
+    private function recordStatusHistory(
+        SupplierInvoice $invoice,
+        ?string $oldStatus,
+        string $newStatus,
+        ?string $notes = null
+    ): void {
+        SupplierInvoiceStatusHistory::create([
+            'supplier_invoice_id' => $invoice->id,
+            'old_status' => $oldStatus,
+            'new_status' => $newStatus,
+            'changed_by' => auth()->id(),
+            'notes' => $notes,
+        ]);
+    }
+
+    public function index(Request $request)
+    {
+        $branchIds = $this->branchIds();
+
+        $companyId = $this->companyId();
 
         $query = SupplierInvoice::query()
             ->with([
@@ -39,8 +68,8 @@ class SupplierInvoiceController extends Controller
                 'goodsReceipt:id,receipt_number',
             ])
             ->whereIn('branch_id', $branchIds)
-            ->whereHas('supplier', function ($q) use ($companyIds) {
-                $q->where('company_id', $companyIds->first());
+            ->whereHas('supplier', function ($q) use ($companyId) {
+                $q->where('company_id', $companyId);
             });
 
         if ($request->filled('branch_id')) {
@@ -162,19 +191,7 @@ class SupplierInvoiceController extends Controller
 
         return DB::transaction(function () use ($validated) {
 
-            $companyIds = auth()->user()
-                ->branches()
-                ->pluck('company_id')
-                ->unique()
-                ->values();
-
-            abort_if(
-                $companyIds->count() !== 1,
-                403,
-                'Company context not found.'
-            );
-
-            $companyId = $companyIds->first();
+            $companyId = $this->companyId();
 
             $goodsReceipt = GoodsReceipt::whereHas(
                 'purchaseOrder.branch',
@@ -185,10 +202,8 @@ class SupplierInvoiceController extends Controller
                 ->lockForUpdate()
                 ->findOrFail($validated['goods_receipt_id']);
 
-            $branchAccess = auth()->user()
-                ->branches()
-                ->where('branches.id', $goodsReceipt->purchaseOrder->branch_id)
-                ->exists();
+            $branchAccess = $this->branchIds()
+                ->contains($goodsReceipt->purchaseOrder->branch_id);
 
             abort_unless(
                 $branchAccess,
@@ -327,6 +342,13 @@ class SupplierInvoiceController extends Controller
                 'created_by' => auth()->id(),
             ]);
 
+            $this->recordStatusHistory(
+                $supplierInvoice,
+                null,
+                'draft',
+                'Supplier invoice created.'
+            );
+
             foreach ($invoiceItems as $invoiceItem) {
 
                 $createdItem = $supplierInvoice->items()->create($invoiceItem);
@@ -385,9 +407,7 @@ class SupplierInvoiceController extends Controller
 
     public function show(string $id)
     {
-        $branchIds = auth()->user()
-            ->branches()
-            ->pluck('branches.id');
+        $branchIds = $this->branchIds();
 
         $invoice = SupplierInvoice::with([
             'supplier',
@@ -397,6 +417,7 @@ class SupplierInvoiceController extends Controller
             'items.product',
             'items.unit',
             'items.goodsReceiptItem',
+            'statusHistories.changedBy',
         ])
             ->whereIn('branch_id', $branchIds)
             ->findOrFail($id);
@@ -409,7 +430,7 @@ class SupplierInvoiceController extends Controller
 
     public function removeItem(string $invoiceId, string $itemId)
     {
-        $branchIds = auth()->user()->branches()->pluck('branches.id');
+        $branchIds = $this->branchIds();
 
         return DB::transaction(function () use ($invoiceId, $itemId, $branchIds) {
 
@@ -448,6 +469,8 @@ class SupplierInvoiceController extends Controller
                 $totalAmount += (float) $activeItem->total_amount;
             }
 
+            $oldStatus = $invoice->status;
+
             $invoice->update([
                 'subtotal' => $subtotal,
                 'discount_amount' => $discountAmount,
@@ -455,6 +478,13 @@ class SupplierInvoiceController extends Controller
                 'total_amount' => $totalAmount,
                 'balance_amount' => $totalAmount - (float) $invoice->paid_amount,
             ]);
+
+            $this->recordStatusHistory(
+                $invoice,
+                $oldStatus,
+                'posted',
+                'Supplier invoice posted successfully.'
+            );
 
             return response()->json([
                 'success' => true,
@@ -476,7 +506,7 @@ class SupplierInvoiceController extends Controller
 
         abort_if(empty($validated), 422, 'At least one field is required.');
 
-        $branchIds = auth()->user()->branches()->pluck('branches.id');
+        $branchIds = $this->branchIds();
 
         return DB::transaction(function () use (
             $validated,
@@ -658,7 +688,7 @@ class SupplierInvoiceController extends Controller
             'notes' => ['nullable', 'string'],
         ]);
 
-        $branchIds = auth()->user()->branches()->pluck('branches.id');
+        $branchIds = $this->branchIds();
 
         return DB::transaction(function () use (
             $validated,
@@ -856,9 +886,7 @@ class SupplierInvoiceController extends Controller
 
         return DB::transaction(function () use ($validated, $id) {
 
-            $branchIds = auth()->user()
-                ->branches()
-                ->pluck('branches.id');
+            $branchIds = $this->branchIds();
 
             $invoice = SupplierInvoice::whereIn('branch_id', $branchIds)
                 ->lockForUpdate()
@@ -902,17 +930,9 @@ class SupplierInvoiceController extends Controller
     {
         return DB::transaction(function () use ($id) {
 
-            $branchIds = auth()->user()->branches()
-                ->pluck('branches.id');
+            $branchIds = $this->branchIds();
 
-            $companyIds = auth()->user()->branches()
-                ->pluck('company_id')
-                ->unique()
-                ->values();
-
-            abort_if($companyIds->count() !== 1, 403, 'Company context not found.');
-
-            $companyId = $companyIds->first();
+            $companyId = $this->companyId();
 
             $invoice = SupplierInvoice::where('id', $id)
                 ->whereIn('branch_id', $branchIds)
@@ -1285,17 +1305,9 @@ class SupplierInvoiceController extends Controller
     {
         return DB::transaction(function () use ($id) {
 
-            $branchIds = auth()->user()->branches()
-                ->pluck('branches.id');
+            $branchIds = $this->branchIds();
 
-            $companyIds = auth()->user()->branches()
-                ->pluck('company_id')
-                ->unique()
-                ->values();
-
-            abort_if($companyIds->count() !== 1, 403, 'Company context not found.');
-
-            $companyId = $companyIds->first();
+            $companyId = $this->companyId();
 
             $invoice = SupplierInvoice::where('id', $id)
                 ->whereIn('branch_id', $branchIds)
@@ -1509,10 +1521,19 @@ class SupplierInvoiceController extends Controller
             }
 
             // Cancel invoice after successful reversal.
+            $oldStatus = $invoice->status;
+
             $invoice->update([
                 'status' => 'cancelled',
                 'balance_amount' => 0,
             ]);
+
+            $this->recordStatusHistory(
+                $invoice,
+                $oldStatus,
+                'cancelled',
+                'Supplier invoice cancelled.'
+            );
 
             app(AuditService::class)->log(
                 $invoice,
@@ -1539,5 +1560,29 @@ class SupplierInvoiceController extends Controller
                 'reversal_journal_entry' => $reversalEntry?->load('lines'),
             ]);
         });
+    }
+
+    public function print(string $id)
+    {
+        $branchIds = $this->branchIds();
+
+        $invoice = SupplierInvoice::with([
+            'supplier',
+            'branch',
+            'purchaseOrder',
+            'goodsReceipt',
+            'items.product',
+            'items.unit',
+            'items.goodsReceiptItem',
+        ])
+            ->whereIn('branch_id', $branchIds)
+            ->findOrFail($id);
+
+        abort_if($invoice->status === 'cancelled', 422, 'Cancelled supplier invoice cannot be printed.');
+
+        return response()->json([
+            'success' => true,
+            'data' => $invoice,
+        ]);
     }
 }
