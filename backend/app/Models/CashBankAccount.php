@@ -65,4 +65,9 @@ class CashBankAccount extends Model
     {
         return $this->hasMany(Expense::class);
     }
+
+    public function chartOfAccount()
+    {
+        return $this->belongsTo(ChartOfAccount::class, 'chart_of_account_id');
+    }
 }
