@@ -75,7 +75,7 @@ class SupplierPayment extends Model
 
     public function cashBankTransaction()
     {
-        return $this->morphOne(
+        return $this->morphMany(
             CashBankTransaction::class,
             'reference'
         );
