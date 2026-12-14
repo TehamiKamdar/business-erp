@@ -12,6 +12,7 @@ class CashBankAccount extends Model
     protected $fillable = [
         'company_id',
         'branch_id',
+        'chart_of_account_id',
         'account_name',
         'account_type',
         'bank_name',

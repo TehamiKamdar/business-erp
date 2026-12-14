@@ -1,7 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\Api\AuditLogController;
+use App\Http\Controllers\Api\Audits\AuditLogController;
 
 Route::prefix('audit-logs')->name('audit-logs.')->group(function () {
     Route::get('/', [AuditLogController::class, 'index'])

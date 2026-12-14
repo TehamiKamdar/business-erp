@@ -154,4 +154,24 @@ class CashBankAccountController extends Controller
             'data' => $account->load(['branch', 'chartOfAccount']),
         ], 201);
     }
+
+    public function show(string $accountId)
+    {
+        $companyId = $this->companyId();
+        $branchIds = $this->branchIds();
+
+        $account = CashBankAccount::query()
+            ->with(['branch', 'chartOfAccount'])
+            ->where('company_id', $companyId)
+            ->where(function ($query) use ($branchIds) {
+                $query->whereNull('branch_id')
+                    ->orWhereIn('branch_id', $branchIds);
+            })
+            ->where('id', $accountId)
+            ->firstOrFail();
+
+        return response()->json([
+            'data' => $account,
+        ]);
+    }
 }

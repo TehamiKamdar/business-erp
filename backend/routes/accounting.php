@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\Accounting\AccountingPeriodController;
 use App\Http\Controllers\Api\Accounting\BalanceSheetController;
+use App\Http\Controllers\Api\Accounting\CashBankAccountController;
 use App\Http\Controllers\Api\Accounting\ChartOfAccountController;
 use App\Http\Controllers\Api\Accounting\FiscalYearController;
 use App\Http\Controllers\Api\Accounting\GeneralLedgerController;
@@ -114,4 +115,17 @@ Route::prefix('profit-loss')->group(function () {
 Route::prefix('balance-sheet')->group(function () {
     Route::get('/', [BalanceSheetController::class, 'index'])
         ->middleware('permission:balance_sheet_report.view');
+});
+
+Route::prefix('cash-bank-accounts')->group(function () {
+
+    Route::get('/', [CashBankAccountController::class, 'index'])
+        ->middleware('permission:cash_bank_accounts.view');
+
+    Route::post('/', [CashBankAccountController::class, 'store'])
+        ->middleware('permission:cash_bank_accounts.create');
+
+    Route::get('/{id}', [CashBankAccountController::class, 'show'])
+        ->middleware('permission:cash_bank_accounts.view');
+
 });
