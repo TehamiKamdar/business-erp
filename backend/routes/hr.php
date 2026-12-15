@@ -4,6 +4,7 @@
 use App\Http\Controllers\Api\HR\DepartmentController;
 use App\Http\Controllers\Api\HR\DesignationController;
 use App\Http\Controllers\Api\HR\EmployeeController;
+use App\Http\Controllers\Api\HR\EmployeeDocumentController;
 use Illuminate\Support\Facades\Route;
 
 // Departments
@@ -76,4 +77,38 @@ Route::prefix('employees')->group(function () {
 
     Route::patch('/{id}/deactivate', [EmployeeController::class, 'deactivate'])
         ->middleware('permission:employees.deactivate');
+
+    // Employee Documents
+    Route::prefix('/{employeeId}/documents')->group(function () {
+
+        // List documents
+        Route::get('/', [EmployeeDocumentController::class, 'index'])
+            ->middleware('permission:employees.view');
+
+        // Upload document
+        Route::post('/', [EmployeeDocumentController::class, 'store'])
+            ->middleware('permission:employees.create');
+
+        // View document details
+        Route::get('/{documentId}', [EmployeeDocumentController::class, 'show'])
+            ->middleware('permission:employees.view');
+
+        // Update document details
+        Route::put('/{documentId}', [EmployeeDocumentController::class, 'update'])
+            ->middleware('permission:employees.edit');
+
+        Route::patch('/{documentId}', [EmployeeDocumentController::class, 'update'])
+            ->middleware('permission:employees.edit');
+
+        // Download document file
+        Route::get('/{documentId}/download', [EmployeeDocumentController::class, 'download'])
+            ->middleware('permission:employees.view');
+
+        // Delete document
+        Route::delete('/{documentId}', [EmployeeDocumentController::class, 'destroy'])
+            ->middleware('permission:employees.edit');
+
+        Route::patch('/{documentId}/restore', [EmployeeDocumentController::class, 'restore'])
+            ->middleware('permission:employees.edit');
+    });
 });
