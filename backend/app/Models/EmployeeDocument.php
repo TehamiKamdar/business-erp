@@ -11,7 +11,7 @@ class EmployeeDocument extends Model
     use HasUuids;
 
     protected $fillable = [
-        'employee_profile_id',
+        'employee_id',
         'document_type',
         'document_name',
         'document_number',
@@ -34,7 +34,7 @@ class EmployeeDocument extends Model
         ];
     }
 
-    public function employeeProfile(): BelongsTo
+    public function employee(): BelongsTo
     {
         return $this->belongsTo(Employee::class);
     }

@@ -11,7 +11,7 @@ class EmployeeStatusHistory extends Model
     use HasUuids;
 
     protected $fillable = [
-        'employee_profile_id',
+        'employee_id',
         'old_status',
         'new_status',
         'effective_date',
@@ -26,7 +26,7 @@ class EmployeeStatusHistory extends Model
         ];
     }
 
-    public function employeeProfile(): BelongsTo
+    public function employee(): BelongsTo
     {
         return $this->belongsTo(Employee::class);
     }

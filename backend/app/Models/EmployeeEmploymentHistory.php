@@ -11,7 +11,7 @@ class EmployeeEmploymentHistory extends Model
     use HasUuids;
 
     protected $fillable = [
-        'employee_profile_id',
+        'employee_id',
         'department_id',
         'designation_id',
         'employment_type',
@@ -31,7 +31,7 @@ class EmployeeEmploymentHistory extends Model
         ];
     }
 
-    public function employeeProfile(): BelongsTo
+    public function employee(): BelongsTo
     {
         return $this->belongsTo(Employee::class);
     }

@@ -11,7 +11,7 @@ class EmployeeEmergencyContact extends Model
     use HasUuids;
 
     protected $fillable = [
-        'employee_profile_id',
+        'employee_id',
         'name',
         'relationship',
         'phone',
@@ -27,7 +27,7 @@ class EmployeeEmergencyContact extends Model
         ];
     }
 
-    public function employeeProfile(): BelongsTo
+    public function employee(): BelongsTo
     {
         return $this->belongsTo(Employee::class);
     }

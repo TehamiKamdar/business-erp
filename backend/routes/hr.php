@@ -1,0 +1,79 @@
+
+<?php
+
+use App\Http\Controllers\Api\HR\DepartmentController;
+use App\Http\Controllers\Api\HR\DesignationController;
+use App\Http\Controllers\Api\HR\EmployeeController;
+use Illuminate\Support\Facades\Route;
+
+// Departments
+Route::prefix('departments')->group(function () {
+    Route::get('/', [DepartmentController::class, 'index'])
+        ->middleware('permission:departments.view');
+
+    Route::post('/', [DepartmentController::class, 'store'])
+        ->middleware('permission:departments.create');
+
+    Route::get('/{id}', [DepartmentController::class, 'show'])
+        ->middleware('permission:departments.view');
+
+    Route::put('/{id}', [DepartmentController::class, 'update'])
+        ->middleware('permission:departments.edit');
+
+    Route::patch('/{id}', [DepartmentController::class, 'update'])
+        ->middleware('permission:departments.edit');
+
+    Route::patch('/{id}/activate', [DepartmentController::class, 'activate'])
+        ->middleware('permission:departments.activate');
+
+    Route::patch('/{id}/deactivate', [DepartmentController::class, 'deactivate'])
+        ->middleware('permission:departments.deactivate');
+});
+
+// Designations
+Route::prefix('designations')->group(function () {
+    Route::get('/', [DesignationController::class, 'index'])
+        ->middleware('permission:designations.view');
+
+    Route::post('/', [DesignationController::class, 'store'])
+        ->middleware('permission:designations.create');
+
+    Route::get('/{id}', [DesignationController::class, 'show'])
+        ->middleware('permission:designations.view');
+
+    Route::put('/{id}', [DesignationController::class, 'update'])
+        ->middleware('permission:designations.edit');
+
+    Route::patch('/{id}', [DesignationController::class, 'update'])
+        ->middleware('permission:designations.edit');
+
+    Route::patch('/{id}/activate', [DesignationController::class, 'activate'])
+        ->middleware('permission:designations.activate');
+
+    Route::patch('/{id}/deactivate', [DesignationController::class, 'deactivate'])
+        ->middleware('permission:designations.deactivate');
+});
+
+// Employees
+Route::prefix('employees')->group(function () {
+    Route::get('/', [EmployeeController::class, 'index'])
+        ->middleware('permission:employees.view');
+
+    Route::post('/', [EmployeeController::class, 'store'])
+        ->middleware('permission:employees.create');
+
+    Route::get('/{id}', [EmployeeController::class, 'show'])
+        ->middleware('permission:employees.view');
+
+    Route::put('/{id}', [EmployeeController::class, 'update'])
+        ->middleware('permission:employees.edit');
+
+    Route::patch('/{id}', [EmployeeController::class, 'update'])
+        ->middleware('permission:employees.edit');
+
+    Route::patch('/{id}/activate', [EmployeeController::class, 'activate'])
+        ->middleware('permission:employees.activate');
+
+    Route::patch('/{id}/deactivate', [EmployeeController::class, 'deactivate'])
+        ->middleware('permission:employees.deactivate');
+});

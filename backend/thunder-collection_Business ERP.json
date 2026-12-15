@@ -1,0 +1,1124 @@
+{
+    "clientName": "Thunder Client",
+    "collectionName": "Business ERP",
+    "collectionId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+    "dateExported": "2026-12-15T12:16:54.462Z",
+    "version": "1.4",
+    "folders": [],
+    "requests": [
+        {
+            "_id": "55201e55-0183-4bd2-9ffa-55a485136d1b",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Employees - Business ERP",
+            "url": "http://localhost:8000/api/employees",
+            "method": "POST",
+            "sortNum": 10000,
+            "created": "2026-12-15T12:13:07.632Z",
+            "modified": "2026-12-15T12:13:07.632Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "// FOR POST METHOD",
+                    "// {",
+                    "//     \"email\": \"ahmed@example.com\",",
+                    "//     \"password\": \"Password123\",",
+                    "//     \"password_confirmation\": \"Password123\",",
+                    "",
+                    "//     \"employee_code\": \"EMP-001\",",
+                    "//     \"first_name\": \"Ahmed\",",
+                    "//     \"last_name\": \"Khan\",",
+                    "//     \"phone\": \"03001234567\",",
+                    "//     \"gender\": \"male\",",
+                    "//     \"date_of_birth\": \"1995-05-15\",",
+                    "//     \"nationality\": \"Pakistani\",",
+                    "//     \"national_id\": \"12345-1234567-1\",",
+                    "//     \"address\": \"House 123, Street 5\",",
+                    "//     \"city\": \"Karachi\",",
+                    "//     \"state\": \"Sindh\",",
+                    "//     \"postal_code\": \"75000\",",
+                    "//     \"country\": \"Pakistan\",",
+                    "",
+                    "//     \"joining_date\": \"2026-12-15\",",
+                    "//     \"employment_status\": \"active\",",
+                    "//     \"employment_type\": \"full_time\",",
+                    "//     \"notes\": \"New employee record\",",
+                    "",
+                    "//     \"department_id\": \"01a27884-17e2-73c4-b831-ebfd1b3f49d1\",",
+                    "//     \"designation_id\": \"01a27887-ec58-7227-ac2e-adc07f8a8403\",",
+                    "",
+                    "//     \"role_ids\": [",
+                    "//         \"01a1a009-5d38-7151-8425-aceb7991950d\"",
+                    "//     ],",
+                    "",
+                    "//     \"branch_ids\": [",
+                    "//         \"01a1a009-5ce4-7307-b010-33d1406552a6\"",
+                    "//     ],",
+                    "",
+                    "//     \"emergency_contacts\": [",
+                    "//         {",
+                    "//             \"name\": \"Usman Khan\",",
+                    "//             \"relationship\": \"Father\",",
+                    "//             \"phone\": \"03001112223\",",
+                    "//             \"email\": null,",
+                    "//             \"address\": \"Karachi, Pakistan\",",
+                    "//             \"is_primary\": true",
+                    "//         }",
+                    "//     ]",
+                    "// }"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "c7ac0ce8-e1cd-4f76-81b4-d80ab2d9000f",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Designations - Business ERP",
+            "url": "http://localhost:8000/api/designations",
+            "method": "POST",
+            "sortNum": 20000,
+            "created": "2026-12-15T12:13:15.019Z",
+            "modified": "2026-12-15T12:13:15.019Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "        \"name\": \"Office Assistant\",",
+                    "        \"code\": \"OA\",",
+                    "        \"description\": \"General office assistance.\"",
+                    "    }"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "311e63f6-bd42-43d7-ae2b-214b0227d3cc",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Departments - Business ERP",
+            "url": "http://localhost:8000/api/departments",
+            "method": "POST",
+            "sortNum": 30000,
+            "created": "2026-12-15T12:13:25.785Z",
+            "modified": "2026-12-15T12:13:25.785Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "        \"name\": \"Information Technology\",",
+                    "        \"code\": \"IT\",",
+                    "        \"description\": \"IT infrastructure, software and technical support.\"",
+                    "    }"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "f9caa2c2-ca1e-4ce2-980d-8134740fc80f",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "PO - Business ERP",
+            "url": "http://localhost:8000/api/purchase-orders/01a27454-3e97-7294-8690-efd6cda3126a/approve",
+            "method": "POST",
+            "sortNum": 40000,
+            "created": "2026-12-15T12:13:36.066Z",
+            "modified": "2026-12-15T12:13:36.066Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "  \"supplier_id\": \"01a1a534-b1d6-727a-a179-8be41846384c\",",
+                    "  \"branch_id\": \"01a1a009-5ce4-7307-b010-33d1406552a6\",",
+                    "  \"warehouse_id\": \"01a1a009-5ce8-73c5-89dd-881e9a53222e\",",
+                    "  \"purchase_request_id\": \"01a2744b-8867-72e1-8e70-847c258672c3\",",
+                    "  \"order_number\": \"PO-2026-0002\",",
+                    "  \"order_date\": \"2026-12-14\",",
+                    "  \"expected_date\": \"2026-12-21\",",
+                    "  \"currency\": \"PKR\",",
+                    "  \"items\": [",
+                    "    {",
+                    "      \"purchase_request_item_id\": \"01a2744b-8873-7005-a15c-087a3ce76e4f\",",
+                    "      \"product_id\": \"01a27424-0f91-71e6-934c-a2f3e54be3a6\",",
+                    "      \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "      \"quantity\": \"5\",",
+                    "      \"unit_cost\": 5280,",
+                    "      \"discount_amount\": 0,",
+                    "      \"tax_amount\": 0",
+                    "    },",
+                    "    {",
+                    "      \"purchase_request_item_id\": \"01a2744b-8874-70b5-93e9-c9ca34890d09\",",
+                    "      \"product_id\": \"01a27425-e9e3-7174-a419-f1ba81fd0926\",",
+                    "      \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "      \"quantity\": \"10\",",
+                    "      \"unit_cost\": 6000,",
+                    "      \"discount_amount\": 0,",
+                    "      \"tax_amount\": 0",
+                    "    },",
+                    "    {",
+                    "      \"purchase_request_item_id\": \"01a2744b-888a-715b-84ec-dbaa289e2e32\",",
+                    "      \"product_id\": \"01a27426-14b6-71f4-b11f-c6036038a82d\",",
+                    "      \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "      \"quantity\": \"10\",",
+                    "      \"unit_cost\": 6000,",
+                    "      \"discount_amount\": 0,",
+                    "      \"tax_amount\": 0",
+                    "    },",
+                    "    {",
+                    "      \"purchase_request_item_id\": \"01a2744b-888b-7046-a2e6-59d48a9d4016\",",
+                    "      \"product_id\": \"01a27426-3023-70f6-9cc9-97188f92c56d\",",
+                    "      \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "      \"quantity\": \"10\",",
+                    "      \"unit_cost\": 6000,",
+                    "      \"discount_amount\": 0,",
+                    "      \"tax_amount\": 0",
+                    "    },",
+                    "    {",
+                    "      \"purchase_request_item_id\": \"01a2744b-888b-7046-a2e6-59d48b70f30e\",",
+                    "      \"product_id\": \"01a27426-5147-7112-b23d-96657d712106\",",
+                    "      \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "      \"quantity\": \"10\",",
+                    "      \"unit_cost\": 6200,",
+                    "      \"discount_amount\": 0,",
+                    "      \"tax_amount\": 0",
+                    "    }",
+                    "  ]",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "bb1ddfff-5dec-4cc3-bad2-8368bf56f39f",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "PR - Business ERP",
+            "url": "http://localhost:8000/api/purchase-requests/01a2744b-8867-72e1-8e70-847c258672c3/approve",
+            "method": "POST",
+            "sortNum": 50000,
+            "created": "2026-12-15T12:13:40.730Z",
+            "modified": "2026-12-15T12:13:40.730Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "// For Purchase Requests",
+                    "{",
+                    "  \"branch_id\": \"01a1a009-5ce4-7307-b010-33d1406552a6\",",
+                    "  \"warehouse_id\": \"01a1a009-5ce8-73c5-89dd-881e9a53222e\",",
+                    "  \"request_number\": \"PR-001\",",
+                    "  \"required_date\": \"2026-12-21\",",
+                    "  \"priority\": \"normal\",",
+                    "  \"items\": [",
+                    "      {",
+                    "        \"product_id\": \"01a27406-4030-73df-8bcb-c3b37ff27196\",",
+                    "        \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "        \"quantity\": \"2\"",
+                    "      },",
+                    "      {",
+                    "        \"product_id\": \"01a27424-0f91-71e6-934c-a2f3e54be3a6\",",
+                    "        \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "        \"quantity\": \"5\"",
+                    "      },",
+                    "      {",
+                    "        \"product_id\": \"01a27425-e9e3-7174-a419-f1ba81fd0926\",",
+                    "        \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "        \"quantity\": \"10\"",
+                    "      },",
+                    "      {",
+                    "        \"product_id\": \"01a27426-14b6-71f4-b11f-c6036038a82d\",",
+                    "        \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "        \"quantity\": \"10\"",
+                    "      },",
+                    "      {",
+                    "        \"product_id\": \"01a27426-3023-70f6-9cc9-97188f92c56d\",",
+                    "        \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "        \"quantity\": \"10\"",
+                    "      },",
+                    "      {",
+                    "        \"product_id\": \"01a27426-5147-7112-b23d-96657d712106\",",
+                    "        \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "        \"quantity\": \"10\"",
+                    "      }",
+                    "  ]",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "395d2a6a-83f0-4651-a82e-4f61a06f7f29",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "PR - Business ERP",
+            "url": "http://localhost:8000/api/purchase-requests/01a2744b-8867-72e1-8e70-847c258672c3/approve",
+            "method": "POST",
+            "sortNum": 60000,
+            "created": "2026-12-15T12:13:45.994Z",
+            "modified": "2026-12-15T12:13:45.994Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "// For Purchase Requests",
+                    "{",
+                    "  \"branch_id\": \"01a1a009-5ce4-7307-b010-33d1406552a6\",",
+                    "  \"warehouse_id\": \"01a1a009-5ce8-73c5-89dd-881e9a53222e\",",
+                    "  \"request_number\": \"PR-001\",",
+                    "  \"required_date\": \"2026-12-21\",",
+                    "  \"priority\": \"normal\",",
+                    "  \"items\": [",
+                    "      {",
+                    "        \"product_id\": \"01a27406-4030-73df-8bcb-c3b37ff27196\",",
+                    "        \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "        \"quantity\": \"2\"",
+                    "      },",
+                    "      {",
+                    "        \"product_id\": \"01a27424-0f91-71e6-934c-a2f3e54be3a6\",",
+                    "        \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "        \"quantity\": \"5\"",
+                    "      },",
+                    "      {",
+                    "        \"product_id\": \"01a27425-e9e3-7174-a419-f1ba81fd0926\",",
+                    "        \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "        \"quantity\": \"10\"",
+                    "      },",
+                    "      {",
+                    "        \"product_id\": \"01a27426-14b6-71f4-b11f-c6036038a82d\",",
+                    "        \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "        \"quantity\": \"10\"",
+                    "      },",
+                    "      {",
+                    "        \"product_id\": \"01a27426-3023-70f6-9cc9-97188f92c56d\",",
+                    "        \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "        \"quantity\": \"10\"",
+                    "      },",
+                    "      {",
+                    "        \"product_id\": \"01a27426-5147-7112-b23d-96657d712106\",",
+                    "        \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "        \"quantity\": \"10\"",
+                    "      }",
+                    "  ]",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "a968f430-dc8e-41a2-8bb8-33b96ee15a1e",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Products - Business ERP",
+            "url": "http://localhost:8000/api/product-catalog/products/",
+            "method": "POST",
+            "sortNum": 70000,
+            "created": "2026-12-15T12:13:53.122Z",
+            "modified": "2026-12-15T12:13:53.122Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "// For Products POST METHOD",
+                    "// {",
+                    "//     \"category_id\": \"01a27400-1fad-7008-a963-0cf4722cb843\",",
+                    "//     \"base_unit_id\": \"01a1a0c7-4f89-7239-af4a-fe7550c79803\",",
+                    "//     \"name\": \"Surf Excel 5KG\",",
+                    "//     \"sku\": \"SURF-EXCEL-5KG\",",
+                    "//     \"reorder_level\": 20,",
+                    "//     \"is_purchase_unit\": true",
+                    "// }",
+                    "",
+                    "// For Product Units POST /{productId}/units",
+                    "// {",
+                    "//   \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
+                    "//   \"conversion_factor\": 4,",
+                    "//   \"is_base_unit\": false,",
+                    "//   \"is_sale_unit\": true,",
+                    "//   \"is_purchase_unit\": true",
+                    "// }",
+                    "",
+                    "// For Product Units PUT /{productId}/units/{product_units.id}",
+                    "// {",
+                    "//   \"conversion_factor\": 120",
+                    "// }",
+                    "",
+                    "// For Product Units Prices POST /{productId}/units/{product_units.id}/prices/",
+                    "// {",
+                    "//   \"price_type\": \"retail\",",
+                    "//   \"price\": \"850\",",
+                    "//   \"minimum_quantity\": \"100\",",
+                    "//   \"effective_from\": \"2026-12-04\"",
+                    "// }"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "18b9d642-2c91-416f-ba35-fdf3f8b6e365",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Units - Business ERP",
+            "url": "http://localhost:8000/api/product-catalog/units",
+            "method": "POST",
+            "sortNum": 80000,
+            "created": "2026-12-15T12:13:59.210Z",
+            "modified": "2026-12-15T12:13:59.210Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "  \"name\": \"2 Kg Bag\",",
+                    "  \"code\": \"BAG-2KG\"",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "cc87151e-8d21-4e04-bb05-8d5aa1fda843",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Categories - Business ERP",
+            "url": "http://localhost:8000/api/product-catalog/categories",
+            "method": "GET",
+            "sortNum": 90000,
+            "created": "2026-12-15T12:14:03.913Z",
+            "modified": "2026-12-15T12:14:03.913Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "  \"name\": \"Detergents Liquids & Washables\",",
+                    "  \"description\": \"Items for washing clothes or cleaning house\"",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "daf867f3-958b-4bba-b966-197b4f1f34cd",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "SI - Business ERP",
+            "url": "http://localhost:8000/api/sales-invoices/",
+            "method": "GET",
+            "sortNum": 100000,
+            "created": "2026-12-15T12:14:09.114Z",
+            "modified": "2026-12-15T12:14:09.114Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "    \"invoice_number\": \"INV-004\",",
+                    "    \"invoice_date\": \"2026-11-20\",",
+                    "    \"due_date\": \"2026-11-27\",",
+                    "    \"notes\": \"Invoice\",",
+                    "    \"deliveries\": [",
+                    "        \"01a1d38f-1c46-71c5-8a12-ede9b999eb0c\",",
+                    "        \"01a1d390-b6e2-73e6-9cae-80c39487a276\",",
+                    "        \"01a1d391-3e42-71bc-85d2-9f51bc0a2282\"",
+                    "    ],",
+                    "    \"items\": [",
+                    "        {",
+                    "            \"delivery_item_id\": \"01a1d38f-1c4d-70b1-9ada-0a61af14b9e2\"",
+                    "        },",
+                    "        {",
+                    "            \"delivery_item_id\": \"01a1d390-b6e7-7244-91b1-ae7df3fa624d\"",
+                    "        },",
+                    "        {",
+                    "            \"delivery_item_id\": \"01a1d391-3e49-72d6-bdd9-4c863491be5f\"",
+                    "        }",
+                    "    ]",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "90825ecb-0656-4c57-9bb8-ba8f2e16c366",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Customer Payments - Business ERP",
+            "url": "http://localhost:8000/api/customer-payments",
+            "method": "GET",
+            "sortNum": 110000,
+            "created": "2026-12-15T12:14:13.978Z",
+            "modified": "2026-12-15T12:14:13.978Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ]
+        },
+        {
+            "_id": "ec02ef43-4104-4ddb-a4a2-6085248011db",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "CBA - Business ERP",
+            "url": "http://localhost:8000/api/cash-bank-accounts",
+            "method": "POST",
+            "sortNum": 120000,
+            "created": "2026-12-15T12:14:19.946Z",
+            "modified": "2026-12-15T12:14:19.946Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "    \"account_name\": \"Meezan Bank Account\",",
+                    "    \"account_type\": \"bank\",",
+                    "    \"chart_of_account_id\": \"01a240b0-6328-733b-b40a-75881b9015b0\",",
+                    "    \"bank_name\": \"Meezan Bank Limited\",",
+                    "    \"account_number\": \"99780106368680\",",
+                    "    \"account_title\": \"Business ERP\",",
+                    "    \"currency\": \"PKR\",",
+                    "    \"notes\": \"Main business bank account\"",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "2497e6cd-f0c1-4426-b0af-22c661084dc8",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "SupplierInvoice - Business ERP",
+            "url": "http://localhost:8000/api/supplier-invoices/01a25a3f-acbd-705f-8287-67c3350206a9/post",
+            "method": "PATCH",
+            "sortNum": 130000,
+            "created": "2026-12-15T12:14:29.306Z",
+            "modified": "2026-12-15T12:14:29.306Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "// For POST Method",
+                    "// {",
+                    "//     \"goods_receipt_id\": \"01a259b6-1cc1-7200-a8d7-f1a0705273c2\",",
+                    "//     \"invoice_number\": \"SI-2026-0002\",",
+                    "//     \"supplier_invoice_number\": \"SUP-INV-1001\",",
+                    "//     \"invoice_date\": \"2026-12-23\",",
+                    "//     \"due_date\": \"2026-12-30\",",
+                    "//     \"notes\": \"Supplier invoice test\",",
+                    "//     \"items\": [",
+                    "//         {",
+                    "//             \"goods_receipt_item_id\": \"01a259b6-1ccb-7142-a232-4a351680405f\",",
+                    "//             \"quantity\": 500,",
+                    "//             \"unit_cost\": 150,",
+                    "//             \"discount_amount\": 0,",
+                    "//             \"tax_amount\": 1900",
+                    "//         }",
+                    "//     ]",
+                    "// }",
+                    "",
+                    "// For PUT Method",
+                    "{",
+                    "    \"invoice_date\": \"2026-12-24\"",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "8a9bd63d-4298-4c64-a302-723652eb54a1",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "GRN - Business ERP",
+            "url": "http://localhost:8000/api/goods-receipts/01a259b6-1cc1-7200-a8d7-f1a0705273c2/post",
+            "method": "POST",
+            "sortNum": 140000,
+            "created": "2026-12-15T12:14:45.514Z",
+            "modified": "2026-12-15T12:14:45.514Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "    \"purchase_order_id\": \"01a259a8-3bb0-7044-b9d3-95781393bcf5\",",
+                    "    \"warehouse_id\": \"01a1a009-5ce8-73c5-89dd-881e9a53222e\",",
+                    "    \"receipt_number\": \"GRN-2026-0001\",",
+                    "    \"receipt_date\": \"2026-12-23\",",
+                    "    \"supplier_delivery_number\": \"SUP-DEL-001\",",
+                    "    \"notes\": \"Initial goods receipt\",",
+                    "    \"items\": [",
+                    "        {",
+                    "            \"purchase_order_item_id\": \"01a259a8-3bc5-72d8-b89a-cb1929ef4457\",",
+                    "            \"received_quantity\": 500,",
+                    "            \"notes\": \"Received in good condition\"",
+                    "        }",
+                    "    ]",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "bf316ef3-4e39-46d3-a736-94b6abdf9709",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Balance Sheet - Business ERP",
+            "url": "http://localhost:8000/api/balance-sheet",
+            "method": "GET",
+            "sortNum": 150000,
+            "created": "2026-12-15T12:14:50.242Z",
+            "modified": "2026-12-15T12:14:50.242Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ]
+        },
+        {
+            "_id": "dab39d82-8209-47bb-849a-25509e9e1ddd",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "P/L Statement - Business ERP",
+            "url": "http://localhost:8000/api/profit-loss",
+            "method": "GET",
+            "sortNum": 160000,
+            "created": "2026-12-15T12:14:56.850Z",
+            "modified": "2026-12-15T12:14:56.850Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ]
+        },
+        {
+            "_id": "cef159bd-0c03-4be1-a82b-1524e8b10c30",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "GL - Business ERP",
+            "url": "http://localhost:8000/api/general-ledger?chart_of_account_id=01a23f92-dbfc-739e-b31d-7f285f62af48",
+            "method": "GET",
+            "sortNum": 170000,
+            "created": "2026-12-15T12:15:00.986Z",
+            "modified": "2026-12-15T12:15:00.986Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "params": [
+                {
+                    "name": "chart_of_account_id",
+                    "value": "01a23f92-dbfc-739e-b31d-7f285f62af48",
+                    "isPath": false
+                }
+            ]
+        },
+        {
+            "_id": "49b217cd-90de-484a-8da3-b87d46949145",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Trial Balance - Business ERP",
+            "url": "http://localhost:8000/api/trial-balance?fiscal_year_id=01a23f82-66e7-7153-8367-ae8cacb8e28d",
+            "method": "GET",
+            "sortNum": 180000,
+            "created": "2026-12-15T12:15:05.179Z",
+            "modified": "2026-12-15T12:15:05.179Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "params": [
+                {
+                    "name": "fiscal_year_id",
+                    "value": "01a23f82-66e7-7153-8367-ae8cacb8e28d",
+                    "isPath": false
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    " "
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "16d4f1e5-3703-4119-b1db-d1fbaf29d205",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Journal Entries - Business ERP",
+            "url": "http://localhost:8000/api/journal-entries/01a23ff8-6e7f-7289-89a5-5b58889dbbea/post",
+            "method": "POST",
+            "sortNum": 190000,
+            "created": "2026-12-15T12:15:09.786Z",
+            "modified": "2026-12-15T12:15:09.786Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "  \"fiscal_year_id\": \"01a23f82-66e7-7153-8367-ae8cacb8e28d\",",
+                    "  \"accounting_period_id\": \"01a23f82-66ec-70b8-b99f-cfde294fe13c\",",
+                    "  \"entry_number\": \"JE-2026-0007\",",
+                    "  \"entry_date\": \"2026-01-25\",",
+                    "  \"reference_number\": \"ACC-PAY-001-INV\",",
+                    "  \"description\": \"Accounts Payable Settlement\",",
+                    "  \"lines\": [",
+                    "    {",
+                    "      \"chart_of_account_id\": \"01a23f92-dc25-72ec-abf1-311ea1469243\",",
+                    "      \"description\": \"Settlement of supplier payable\",",
+                    "      \"debit\": 25000,",
+                    "      \"credit\": 0",
+                    "    },",
+                    "    {",
+                    "      \"chart_of_account_id\": \"01a23f92-dc07-73ce-a975-b60c8f76190d\",",
+                    "      \"description\": \"Inventory transferred to supplier\",",
+                    "      \"debit\": 0,",
+                    "      \"credit\": 25000",
+                    "    }",
+                    "  ]",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "28ddc248-65b7-4423-8639-2d69df3330e1",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "FY - Business ERP",
+            "url": "http://localhost:8000/api/fiscal-years",
+            "method": "POST",
+            "sortNum": 200000,
+            "created": "2026-12-15T12:15:15.548Z",
+            "modified": "2026-12-15T12:15:15.548Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "    \"name\": \"FY 2026\",",
+                    "    \"start_date\": \"2026-01-01\",",
+                    "    \"end_date\": \"2026-12-31\",",
+                    "    \"period_type\": \"every_three_months\",",
+                    "    \"is_current\": true",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "d961dae6-5ec9-4e40-8a2f-a1de53476881",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Accounting Period - Business ERP",
+            "url": "http://localhost:8000/api/accounting-periods/",
+            "method": "POST",
+            "sortNum": 210000,
+            "created": "2026-12-15T12:15:20.098Z",
+            "modified": "2026-12-15T12:15:20.098Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "    \"fiscal_year_id\": \"01a23ab2-bbfa-72b3-a8ed-45c8584c91e6\",",
+                    "    \"period_number\": 1,",
+                    "    \"name\": \"January 2026\",",
+                    "    \"start_date\": \"2026-01-01\",",
+                    "    \"end_date\": \"2026-01-31\"",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "dd75524d-0bc9-48f6-a45a-5014cb1466cd",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "COAS - Business ERP",
+            "url": "http://localhost:8000/api/chart-of-accounts/01a23a4e-4fec-72e0-89fc-a18273b4b6d8",
+            "method": "GET",
+            "sortNum": 220000,
+            "created": "2026-12-15T12:15:25.195Z",
+            "modified": "2026-12-15T12:15:25.195Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ]
+        },
+        {
+            "_id": "daa88689-a8e7-4d4f-9fd6-0f44e433466a",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Deliveries - Business ERP",
+            "url": "http://localhost:8000/api/deliveries/01a1d391-3e42-71bc-85d2-9f51bc0a2282/deliver",
+            "method": "POST",
+            "sortNum": 230000,
+            "created": "2026-12-15T12:15:29.435Z",
+            "modified": "2026-12-15T12:15:29.436Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "    \"received_by_name\": \"Ashar Azhar\"",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "66663026-29c1-4ce9-926a-dd7922cc3db5",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "SO - Business ERP",
+            "url": "http://localhost:8000/api/sales-orders/",
+            "method": "GET",
+            "sortNum": 240000,
+            "created": "2026-12-15T12:15:33.859Z",
+            "modified": "2026-12-15T12:15:33.859Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ]
+        }
+    ],
+    "ref": "H_qQ12q5R3qwin4CXMMFAqL_gfSGPRUovKPAPp2h_dnpwL_vnNyk9-wnWvUdNqY5u5DlZ04pR6V_L-FgyABDUw"
+}

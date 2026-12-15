@@ -27,6 +27,7 @@ Route::middleware('auth:sanctum')->group(function () {
     require __DIR__ . '/sales.php';
     require __DIR__ . '/deliveries.php';
     require __DIR__ . '/accounting.php';
+    require __DIR__ . '/hr.php';
 
     // Test Routes
     Route::get('/test-permission', function () {
