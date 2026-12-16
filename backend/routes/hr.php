@@ -3,6 +3,7 @@
 
 use App\Http\Controllers\Api\HR\DepartmentController;
 use App\Http\Controllers\Api\HR\DesignationController;
+use App\Http\Controllers\Api\HR\EmployeeBranchHistoryController;
 use App\Http\Controllers\Api\HR\EmployeeController;
 use App\Http\Controllers\Api\HR\EmployeeDocumentController;
 use App\Http\Controllers\Api\HR\EmployeeEmergencyContactController;
@@ -154,6 +155,16 @@ Route::prefix('employees')->group(function () {
             ->middleware('permission:employees.view');
 
         Route::get('/{historyId}', [EmployeeStatusHistoryController::class, 'show'])
+            ->middleware('permission:employees.view');
+    });
+        
+    // Employee Branch History
+    Route::prefix('/{employeeId}/branch-history')->group(function () {
+
+        Route::get('/', [EmployeeBranchHistoryController::class, 'index'])
+            ->middleware('permission:employees.view');
+
+        Route::get('/{historyId}', [EmployeeBranchHistoryController::class, 'show'])
             ->middleware('permission:employees.view');
     });
 });
