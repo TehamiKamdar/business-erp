@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\HR\EmployeeController;
 use App\Http\Controllers\Api\HR\EmployeeDocumentController;
 use App\Http\Controllers\Api\HR\EmployeeEmergencyContactController;
 use App\Http\Controllers\Api\HR\EmployeeEmploymentHistoryController;
+use App\Http\Controllers\Api\HR\EmployeeStatusHistoryController;
 use Illuminate\Support\Facades\Route;
 
 // Departments
@@ -138,12 +139,21 @@ Route::prefix('employees')->group(function () {
     
     // Employee Employment History
     Route::prefix('/{employeeId}/employment-history')->group(function () {
-
+        
         Route::get('/', [EmployeeEmploymentHistoryController::class, 'index'])
             ->middleware('permission:employees.view');
-
+        
         Route::get('/{historyId}', [EmployeeEmploymentHistoryController::class, 'show'])
             ->middleware('permission:employees.view');
+    });
+        
+    // Employee Status History
+    Route::prefix('/{employeeId}/status-history')->group(function () {
 
+        Route::get('/', [EmployeeStatusHistoryController::class, 'index'])
+            ->middleware('permission:employees.view');
+
+        Route::get('/{historyId}', [EmployeeStatusHistoryController::class, 'show'])
+            ->middleware('permission:employees.view');
     });
 });
