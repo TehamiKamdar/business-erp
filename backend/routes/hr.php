@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\HR\DepartmentController;
 use App\Http\Controllers\Api\HR\DesignationController;
 use App\Http\Controllers\Api\HR\EmployeeController;
 use App\Http\Controllers\Api\HR\EmployeeDocumentController;
+use App\Http\Controllers\Api\HR\EmployeeEmergencyContactController;
 use Illuminate\Support\Facades\Route;
 
 // Departments
@@ -109,6 +110,28 @@ Route::prefix('employees')->group(function () {
             ->middleware('permission:employees.edit');
 
         Route::patch('/{documentId}/restore', [EmployeeDocumentController::class, 'restore'])
+            ->middleware('permission:employees.edit');
+    });
+
+    // Employee Emergency Contacts
+    Route::prefix('/{employeeId}/emergency-contacts')->group(function () {
+
+        Route::get('/', [EmployeeEmergencyContactController::class, 'index'])
+            ->middleware('permission:employees.view');
+
+        Route::post('/', [EmployeeEmergencyContactController::class, 'store'])
+            ->middleware('permission:employees.create');
+
+        Route::get('/{contactId}', [EmployeeEmergencyContactController::class, 'show'])
+            ->middleware('permission:employees.view');
+
+        Route::put('/{contactId}', [EmployeeEmergencyContactController::class, 'update'])
+            ->middleware('permission:employees.edit');
+
+        Route::patch('/{contactId}', [EmployeeEmergencyContactController::class, 'update'])
+            ->middleware('permission:employees.edit');
+
+        Route::delete('/{contactId}', [EmployeeEmergencyContactController::class, 'destroy'])
             ->middleware('permission:employees.edit');
     });
 });

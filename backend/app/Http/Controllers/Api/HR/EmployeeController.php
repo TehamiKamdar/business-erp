@@ -589,12 +589,31 @@ class EmployeeController extends Controller
             }
 
             if (!empty($employmentChanges)) {
+
+                $effectiveDate = now()->toDateString();
+
+                // Close previous active employment history
+                $previousHistoryId = $employee->employmentHistories()
+                    ->whereNull('effective_until')
+                    ->lockForUpdate()
+                    ->orderByDesc('effective_from')
+                    ->value('id');
+
+                if ($previousHistoryId) {
+                    $employee->employmentHistories()
+                        ->where('id', $previousHistoryId)
+                        ->update([
+                            'effective_until' => $effectiveDate,
+                        ]);
+                }
+
+                // Create new employment history
                 EmployeeEmploymentHistory::create([
                     'employee_id' => $employee->id,
                     'department_id' => $employee->department_id,
                     'designation_id' => $employee->designation_id,
                     'employment_type' => $employee->employment_type,
-                    'effective_from' => now()->toDateString(),
+                    'effective_from' => $effectiveDate,
                     'change_type' => count($employmentChanges) > 1
                         ? 'multiple_changes'
                         : $employmentChanges[0],
