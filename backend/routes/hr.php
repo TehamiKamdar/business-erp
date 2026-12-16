@@ -3,6 +3,7 @@
 
 use App\Http\Controllers\Api\HR\DepartmentController;
 use App\Http\Controllers\Api\HR\DesignationController;
+use App\Http\Controllers\Api\HR\EmployeeAttendanceController;
 use App\Http\Controllers\Api\HR\EmployeeBranchHistoryController;
 use App\Http\Controllers\Api\HR\EmployeeController;
 use App\Http\Controllers\Api\HR\EmployeeDocumentController;
@@ -167,4 +168,22 @@ Route::prefix('employees')->group(function () {
         Route::get('/{historyId}', [EmployeeBranchHistoryController::class, 'show'])
             ->middleware('permission:employees.view');
     });
+});
+
+Route::prefix('attendance')->group(function () {
+
+    Route::get('/', [EmployeeAttendanceController::class, 'index'])
+        ->middleware('permission:employees.view');
+
+    Route::post('/', [EmployeeAttendanceController::class, 'store'])
+        ->middleware('permission:employees.create');
+
+    Route::get('/{id}', [EmployeeAttendanceController::class, 'show'])
+        ->middleware('permission:employees.view');
+
+    Route::patch('/{id}', [EmployeeAttendanceController::class, 'update'])
+        ->middleware('permission:employees.edit');
+
+    Route::post('/bulk', [EmployeeAttendanceController::class, 'bulkStore'])
+        ->middleware('permission:employees.create');
 });

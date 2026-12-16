@@ -88,4 +88,9 @@ class Employee extends Model
     {
         return $this->hasMany(EmployeeBranchHistory::class);
     }
+
+    public function attendances(): HasMany
+    {
+        return $this->hasMany(EmployeeAttendance::class);
+    }
 }
