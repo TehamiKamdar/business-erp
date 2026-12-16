@@ -4,12 +4,11 @@ namespace App\Http\Controllers\Api\HR;
 
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
-use App\Models\EmployeeDocument;
 use App\Services\AuditService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Validation\Rule;
 
 class EmployeeDocumentController extends Controller
 {
@@ -60,14 +59,31 @@ class EmployeeDocumentController extends Controller
             'document_number' => ['nullable', 'string', 'max:100'],
             'file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:5120'],
             'issued_on' => ['nullable', 'date'],
-            'expires_on' => ['nullable', 'date', 'after_or_equal:issued_on'],
+            'expires_on' => ['nullable', 'date'],
             'notes' => ['nullable', 'string'],
         ]);
 
+        if (
+            !empty($validated['issued_on']) &&
+            !empty($validated['expires_on']) &&
+            Carbon::parse($validated['expires_on'])
+                ->lt(Carbon::parse($validated['issued_on']))
+        ) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'expires_on' => [
+                    'Expiry date must be after or equal to the issue date.',
+                ],
+            ]);
+        }
+
         $path = $request->file('file')->store(
-            'employee-documents/' . $employee->id,
+            'employee-documents/' . $employee->employee_code,
             'local'
         );
+
+        if ($path === false) {
+            abort(500, 'Unable to store employee document.');
+        }
 
         try {
             $document = DB::transaction(function () use (
@@ -145,10 +161,14 @@ class EmployeeDocumentController extends Controller
 
         $disk = Storage::disk('local');
 
+        if (!$disk->exists($document->file_path)) {
+            abort(404, 'Document file not found.');
+        }
+
         $stream = $disk->readStream($document->file_path);
 
-        if ($stream === false) {
-            abort(404, 'Document file not found or unable to read.');
+        if (!is_resource($stream)) {
+            abort(404, 'Unable to read document file.');
         }
 
         return response()->streamDownload(function () use ($stream) {
@@ -184,14 +204,39 @@ class EmployeeDocumentController extends Controller
             'notes' => ['sometimes', 'nullable', 'string'],
         ]);
 
+        $effectiveIssuedOn = array_key_exists('issued_on', $validated)
+            ? $validated['issued_on']
+            : $document->issued_on?->toDateString();
+
+        $effectiveExpiresOn = array_key_exists('expires_on', $validated)
+            ? $validated['expires_on']
+            : $document->expires_on?->toDateString();
+
+        if (
+            $effectiveIssuedOn !== null &&
+            $effectiveExpiresOn !== null &&
+            Carbon::parse($effectiveExpiresOn)
+                ->lt(Carbon::parse($effectiveIssuedOn))
+        ) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'expires_on' => [
+                    'Expiry date must be after or equal to the issue date.',
+                ],
+            ]);
+        }
+
         $oldPath = $document->file_path;
         $newPath = null;
 
         if ($request->hasFile('file')) {
             $newPath = $request->file('file')->store(
-                'employee-documents/' . $employee->id,
+                'employee-documents/' . $employee->employee_code,
                 'local'
             );
+
+            if ($newPath === false) {
+                abort(500, 'Unable to store replacement document.');
+            }
         }
 
         try {
