@@ -63,7 +63,7 @@ Route::prefix('supplier-invoices')->group(function () {
     Route::get('/{id}', [SupplierInvoiceController::class, 'show'])
         ->middleware('permission:supplier_invoices.view');
 
-    Route::post('/{invoiceId}/items', [SupplierInvoiceController::class, 'addItem'])  
+    Route::post('/{id}/items', [SupplierInvoiceController::class, 'addItem'])  
         ->middleware('permission:supplier_invoices.edit');
 
     Route::delete('/{id}/items/{itemId}', [SupplierInvoiceController::class, 'removeItem'])
@@ -75,10 +75,10 @@ Route::prefix('supplier-invoices')->group(function () {
     Route::put('/{id}', [SupplierInvoiceController::class, 'update'])
         ->middleware('permission:supplier_invoices.edit');
 
-    Route::patch('/{id}/post', [SupplierInvoiceController::class, 'post'])
+    Route::post('/{id}/post', [SupplierInvoiceController::class, 'post'])
         ->middleware('permission:supplier_invoices.post');
 
-    Route::patch('/{id}/cancel', [SupplierInvoiceController::class, 'cancel'])
+    Route::post('/{id}/cancel', [SupplierInvoiceController::class, 'cancel'])
         ->middleware('permission:supplier_invoices.cancel');
 
     Route::get('/{id}/print', [SupplierInvoiceController::class, 'print'])
