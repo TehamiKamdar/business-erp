@@ -1,27 +1,26 @@
-import { useEffect } from 'react'
+
 import { RouterProvider } from 'react-router-dom'
 import router from './app/router'
 import AppProviders from './app/providers'
-import echo from './services/echo'
+import useAuthStore from './services/auth/store'
+
+function AppContent() {
+    const isLoading = useAuthStore((state) => state.isLoading)
+    const isInitialized = useAuthStore((state) => state.isInitialized)
+
+    if (!isInitialized || isLoading) {
+        return <div>Loading TradeFlow ERP...</div>
+    }
+
+    return <RouterProvider router={router} />
+}
 
 function App() {
-  useEffect(() => {
-    const channel = echo.channel('tradeflow-test')
-
-    channel.listen('.tradeflow.test', (event) => {
-      console.log('Broadcast Event Received:', event)
-    })
-
-    return () => {
-      echo.leaveChannel('tradeflow-test')
-    }
-  }, [])
-
-  return (
-    <AppProviders>
-      <RouterProvider router={router} />
-    </AppProviders>
-  )
+    return (
+        <AppProviders>
+            <AppContent />
+        </AppProviders>
+    )
 }
 
 export default App
