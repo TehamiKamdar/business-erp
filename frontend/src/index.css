@@ -4,9 +4,14 @@
     box-sizing: border-box;
 }
 
+html {
+    font-family: Inter, sans-serif;
+}
+
 body {
     margin: 0;
-    font-family: Arial, sans-serif;
+    min-width: 320px;
+    min-height: 100vh;
 }
 
 .dots span {
