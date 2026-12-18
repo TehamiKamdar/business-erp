@@ -2,7 +2,7 @@
     "clientName": "Thunder Client",
     "collectionName": "Business ERP",
     "collectionId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
-    "dateExported": "2026-12-15T12:16:54.462Z",
+    "dateExported": "2026-12-18T07:46:35.432Z",
     "version": "1.4",
     "folders": [],
     "requests": [
@@ -11,8 +11,8 @@
             "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
             "containerId": "",
             "name": "Employees - Business ERP",
-            "url": "http://localhost:8000/api/employees",
-            "method": "POST",
+            "url": "http://localhost:8000/api/employees/01a2799c-ea92-7396-bf96-7cbe133d23f9",
+            "method": "PUT",
             "sortNum": 10000,
             "created": "2026-12-15T12:13:07.632Z",
             "modified": "2026-12-15T12:13:07.632Z",
@@ -81,7 +81,11 @@
                     "//             \"is_primary\": true",
                     "//         }",
                     "//     ]",
-                    "// }"
+                    "// }",
+                    "",
+                    "{",
+                    "  \"employment_status\": \"on_leave\"",
+                    "}"
                 ],
                 "form": []
             }
@@ -404,14 +408,14 @@
             "containerId": "",
             "name": "Products - Business ERP",
             "url": "http://localhost:8000/api/product-catalog/products/",
-            "method": "POST",
+            "method": "GET",
             "sortNum": 70000,
             "created": "2026-12-15T12:13:53.122Z",
             "modified": "2026-12-15T12:13:53.122Z",
             "headers": [
                 {
                     "name": "Authorization",
-                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                    "value": "Bearer 9|RFfYwUPtnJePaCW0NRJxLlatIUgTKxCIF2MDKlHr3626394e"
                 },
                 {
                     "name": "Accept",
@@ -429,26 +433,26 @@
                 "raw": [
                     "// For Products POST METHOD",
                     "// {",
-                    "//     \"category_id\": \"01a27400-1fad-7008-a963-0cf4722cb843\",",
+                    "//     \"category_id\": \"01a287ee-856a-7dd2-a298-9da691ee1e2a\",",
                     "//     \"base_unit_id\": \"01a1a0c7-4f89-7239-af4a-fe7550c79803\",",
-                    "//     \"name\": \"Surf Excel 5KG\",",
-                    "//     \"sku\": \"SURF-EXCEL-5KG\",",
+                    "//     \"name\": \"Shan Tikka Masala 50GM\",",
+                    "//     \"sku\": \"PROD-0008\",",
                     "//     \"reorder_level\": 20,",
-                    "//     \"is_purchase_unit\": true",
+                    "//     \"is_purchase_unit\": false",
                     "// }",
                     "",
                     "// For Product Units POST /{productId}/units",
                     "// {",
                     "//   \"unit_id\": \"01a1a168-03ca-7336-a4fa-8929c05cb80b\",",
-                    "//   \"conversion_factor\": 4,",
+                    "//   \"conversion_factor\": 24,",
                     "//   \"is_base_unit\": false,",
-                    "//   \"is_sale_unit\": true,",
+                    "//   \"is_sale_unit\": false,",
                     "//   \"is_purchase_unit\": true",
                     "// }",
                     "",
                     "// For Product Units PUT /{productId}/units/{product_units.id}",
                     "// {",
-                    "//   \"conversion_factor\": 120",
+                    "//   \"is_sale_unit\": false",
                     "// }",
                     "",
                     "// For Product Units Prices POST /{productId}/units/{product_units.id}/prices/",
@@ -475,7 +479,7 @@
             "headers": [
                 {
                     "name": "Authorization",
-                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                    "value": "Bearer 9|RFfYwUPtnJePaCW0NRJxLlatIUgTKxCIF2MDKlHr3626394e"
                 },
                 {
                     "name": "Accept",
@@ -492,8 +496,8 @@
                 "type": "json",
                 "raw": [
                     "{",
-                    "  \"name\": \"2 Kg Bag\",",
-                    "  \"code\": \"BAG-2KG\"",
+                    "  \"name\": \"Crate\",",
+                    "  \"code\": \"Crate\"",
                     "}"
                 ],
                 "form": []
@@ -512,7 +516,7 @@
             "headers": [
                 {
                     "name": "Authorization",
-                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                    "value": "Bearer 9|RFfYwUPtnJePaCW0NRJxLlatIUgTKxCIF2MDKlHr3626394e"
                 },
                 {
                     "name": "Accept",
@@ -529,8 +533,8 @@
                 "type": "json",
                 "raw": [
                     "{",
-                    "  \"name\": \"Detergents Liquids & Washables\",",
-                    "  \"description\": \"Items for washing clothes or cleaning house\"",
+                    "  \"name\": \"Toys & Games\",",
+                    "  \"description\": \"children’s toys, board games etc..\"",
                     "}"
                 ],
                 "form": []
@@ -666,8 +670,8 @@
             "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
             "containerId": "",
             "name": "SupplierInvoice - Business ERP",
-            "url": "http://localhost:8000/api/supplier-invoices/01a25a3f-acbd-705f-8287-67c3350206a9/post",
-            "method": "PATCH",
+            "url": "http://localhost:8000/api/supplier-invoices/01a282dd-cc5a-733a-88c0-54c132d5b76e",
+            "method": "GET",
             "sortNum": 130000,
             "created": "2026-12-15T12:14:29.306Z",
             "modified": "2026-12-15T12:14:29.306Z",
@@ -691,28 +695,65 @@
                 "type": "json",
                 "raw": [
                     "// For POST Method",
+                    "{",
+                    "    \"goods_receipt_id\": \"01a282c0-caa7-73de-9a83-e092b17d5d6d\",",
+                    "    \"invoice_number\": \"SUPINV-2026-0004\",",
+                    "    \"supplier_invoice_number\": null,",
+                    "    \"invoice_date\": \"2026-12-17\",",
+                    "    \"due_date\": \"2026-12-30\",",
+                    "    \"notes\": \"Supplier Test Invoice\",",
+                    "    \"items\": [",
+                    "        {",
+                    "            \"goods_receipt_item_id\": \"01a282c0-caad-7134-a394-8319b5ae0143\",",
+                    "            \"quantity\": 3,",
+                    "            \"unit_cost\": 5300,",
+                    "            \"discount_amount\": 0,",
+                    "            \"tax_amount\": 0",
+                    "        },",
+                    "        {",
+                    "            \"goods_receipt_item_id\": \"01a282c0-cab3-7304-a925-fdc0dc00fc42\",",
+                    "            \"quantity\": 5,",
+                    "            \"unit_cost\": 6000,",
+                    "            \"discount_amount\": 0,",
+                    "            \"tax_amount\": 0",
+                    "        },",
+                    "        {",
+                    "            \"goods_receipt_item_id\": \"01a282c0-cacd-731f-a037-7c66e241362b\",",
+                    "            \"quantity\": 2,",
+                    "            \"unit_cost\": 6000,",
+                    "            \"discount_amount\": 0,",
+                    "            \"tax_amount\": 0",
+                    "        },",
+                    "        {",
+                    "            \"goods_receipt_item_id\": \"01a282c0-cad1-73d4-aa0b-b5cdb3e399e7\",",
+                    "            \"quantity\": 10,",
+                    "            \"unit_cost\": 6000,",
+                    "            \"discount_amount\": 0,",
+                    "            \"tax_amount\": 0",
+                    "        },",
+                    "        {",
+                    "            \"goods_receipt_item_id\": \"01a282c0-cae9-73a5-ab0c-342277d7c732\",",
+                    "            \"quantity\": 10,",
+                    "            \"unit_cost\": 6200,",
+                    "            \"discount_amount\": 0,",
+                    "            \"tax_amount\": 0",
+                    "        }",
+                    "    ]",
+                    "}",
+                    "",
+                    "// For Adding Item in Invoice {invoiceId}/items",
                     "// {",
-                    "//     \"goods_receipt_id\": \"01a259b6-1cc1-7200-a8d7-f1a0705273c2\",",
-                    "//     \"invoice_number\": \"SI-2026-0002\",",
-                    "//     \"supplier_invoice_number\": \"SUP-INV-1001\",",
-                    "//     \"invoice_date\": \"2026-12-23\",",
-                    "//     \"due_date\": \"2026-12-30\",",
-                    "//     \"notes\": \"Supplier invoice test\",",
-                    "//     \"items\": [",
-                    "//         {",
-                    "//             \"goods_receipt_item_id\": \"01a259b6-1ccb-7142-a232-4a351680405f\",",
-                    "//             \"quantity\": 500,",
-                    "//             \"unit_cost\": 150,",
-                    "//             \"discount_amount\": 0,",
-                    "//             \"tax_amount\": 1900",
-                    "//         }",
-                    "//     ]",
+                    "//   \"goods_receipt_item_id\":\"01a282bf-52bd-7381-992e-ae78257d70b3\",",
+                    "//   \"quantity\":8,",
+                    "//   \"unit_cost\":6000,",
+                    "//   \"discount_amount\":0,",
+                    "//   \"tax_amount\":0",
                     "// }",
                     "",
                     "// For PUT Method",
-                    "{",
-                    "    \"invoice_date\": \"2026-12-24\"",
-                    "}"
+                    "// {",
+                    "//     \"invoice_date\": \"2026-12-24\"",
+                    "// }"
                 ],
                 "form": []
             }
@@ -722,7 +763,7 @@
             "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
             "containerId": "",
             "name": "GRN - Business ERP",
-            "url": "http://localhost:8000/api/goods-receipts/01a259b6-1cc1-7200-a8d7-f1a0705273c2/post",
+            "url": "http://localhost:8000/api/goods-receipts/01a282bf-525b-7332-9736-b6ea2691944c/post",
             "method": "POST",
             "sortNum": 140000,
             "created": "2026-12-15T12:14:45.514Z",
@@ -746,21 +787,42 @@
             "body": {
                 "type": "json",
                 "raw": [
-                    "{",
-                    "    \"purchase_order_id\": \"01a259a8-3bb0-7044-b9d3-95781393bcf5\",",
-                    "    \"warehouse_id\": \"01a1a009-5ce8-73c5-89dd-881e9a53222e\",",
-                    "    \"receipt_number\": \"GRN-2026-0001\",",
-                    "    \"receipt_date\": \"2026-12-23\",",
-                    "    \"supplier_delivery_number\": \"SUP-DEL-001\",",
-                    "    \"notes\": \"Initial goods receipt\",",
-                    "    \"items\": [",
-                    "        {",
-                    "            \"purchase_order_item_id\": \"01a259a8-3bc5-72d8-b89a-cb1929ef4457\",",
-                    "            \"received_quantity\": 500,",
-                    "            \"notes\": \"Received in good condition\"",
-                    "        }",
-                    "    ]",
-                    "}"
+                    "// For POST Method",
+                    "// {",
+                    "//     \"purchase_order_id\": \"01a2746f-6756-734e-99d0-27aa38defc33\",",
+                    "//     \"warehouse_id\": \"01a1a009-5ce8-73c5-89dd-881e9a53222e\",",
+                    "//     \"receipt_number\": \"GRN-2026-0003\",",
+                    "//     \"receipt_date\": \"2026-12-17\",",
+                    "//     \"supplier_delivery_number\": \"SUP-DEL-003\",",
+                    "//     \"notes\": \"Items Received from Supplier\",",
+                    "//     \"items\": [",
+                    "//         {",
+                    "//             \"purchase_order_item_id\": \"01a2746f-6759-715e-9afb-52b999b93e98\",",
+                    "//             \"received_quantity\": 3,",
+                    "//             \"notes\": \"Received in good condition\"",
+                    "//         },",
+                    "//         {",
+                    "//             \"purchase_order_item_id\": \"01a2746f-6770-71b8-a6d6-2bb257b4c2dd\",",
+                    "//             \"received_quantity\": 5,",
+                    "//             \"notes\": \"Received in good condition\"",
+                    "//         },",
+                    "//         {",
+                    "//             \"purchase_order_item_id\": \"01a2746f-6789-71f3-b720-135716103cc1\",",
+                    "//             \"received_quantity\": 2,",
+                    "//             \"notes\": \"Received in good condition\"",
+                    "//         },",
+                    "//         {",
+                    "//             \"purchase_order_item_id\": \"01a2746f-678a-7246-a046-a1120f81b9b3\",",
+                    "//             \"received_quantity\": 10,",
+                    "//             \"notes\": \"Received in good condition\"",
+                    "//         },",
+                    "//         {",
+                    "//             \"purchase_order_item_id\": \"01a2746f-678c-72ec-8d1c-096ee4ae8c60\",",
+                    "//             \"received_quantity\": 10,",
+                    "//             \"notes\": \"Received in good condition\"",
+                    "//         }",
+                    "//     ]",
+                    "// }"
                 ],
                 "form": []
             }
@@ -1118,7 +1180,141 @@
                     "isDisabled": true
                 }
             ]
+        },
+        {
+            "_id": "9a595552-dbcd-43c0-854d-2c7eb9c29f60",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Login - Business ERP",
+            "url": "http://localhost:8000/api/login",
+            "method": "POST",
+            "sortNum": 260000,
+            "created": "2026-12-16T07:33:41.989Z",
+            "modified": "2026-12-16T07:33:41.989Z",
+            "headers": [],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "  \"email\":\"hassan@example.com\",",
+                    "  \"password\":\"Password123\"",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "2e7fb0a0-e9e4-4579-9685-f086769ffdf7",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "EmployeeDocs - Business ERP",
+            "url": "http://localhost:8000/api/employees/01a2799c-ea92-7396-bf96-7cbe133d23f9/documents",
+            "method": "GET",
+            "sortNum": 270000,
+            "created": "2026-12-16T07:33:47.498Z",
+            "modified": "2026-12-16T07:33:47.498Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 3|a4cwqQx6gkpkUHfKbR5cdNbLRr6lrIfjIxkskYdR07c680b5"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ]
+        },
+        {
+            "_id": "9ae8af16-6fa5-4da6-af8f-39e99f584670",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Employee Contact Emergency - Business ERP",
+            "url": "http://localhost:8000/api/employees/01a2799c-ea92-7396-bf96-7cbe133d23f9/emergency-contacts/",
+            "method": "GET",
+            "sortNum": 280000,
+            "created": "2026-12-16T07:33:52.747Z",
+            "modified": "2026-12-16T07:33:52.747Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 2|TfePnT55S1xQQE8gySwrEgONMXUmFP6wGIMAh3n760048810"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "    \"is_primary\": true",
+                    "}"
+                ],
+                "form": []
+            }
+        },
+        {
+            "_id": "18bd475f-b898-4317-8d08-498b2763c38f",
+            "colId": "8ed1d834-b092-4ae7-8906-ce2ef9ac3bb4",
+            "containerId": "",
+            "name": "Suppliers - Business ERP",
+            "url": "http://localhost:8000/api/suppliers",
+            "method": "POST",
+            "sortNum": 290000,
+            "created": "2026-12-18T07:46:13.275Z",
+            "modified": "2026-12-18T07:46:13.275Z",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": "Bearer 7|PBJPHXGJxtsc61BlxmW7SWGqrmvjXGcdKjmZnQzCe3d1a926"
+                },
+                {
+                    "name": "Accept",
+                    "value": "*/*",
+                    "isDisabled": true
+                },
+                {
+                    "name": "User-Agent",
+                    "value": "Thunder Client (https://www.thunderclient.com)",
+                    "isDisabled": true
+                }
+            ],
+            "body": {
+                "type": "json",
+                "raw": [
+                    "{",
+                    "    \"supplier_code\": \"SUP-0005\",",
+                    "    \"name\": \"Prime Packaging Solutions\",",
+                    "    \"email\": \"sales@primepackaging.com\",",
+                    "    \"phone\": \"+92 345 5556677\",",
+                    "    \"tax_number\": \"5678901-2\",",
+                    "    \"website\": \"https://www.primepackaging.com\",",
+                    "    \"address\": \"Plot 16, Federal B Area\",",
+                    "    \"city\": \"Karachi\",",
+                    "    \"state\": \"Sindh\",",
+                    "    \"country\": \"Pakistan\",",
+                    "    \"postal_code\": \"75950\",",
+                    "    \"contact_person\": \"Saad Malik\",",
+                    "    \"opening_balance\": 15000,",
+                    "    \"notes\": \"Cartons, plastic packaging and food-grade packaging materials.\"",
+                    "}"
+                ],
+                "form": []
+            }
         }
     ],
-    "ref": "H_qQ12q5R3qwin4CXMMFAqL_gfSGPRUovKPAPp2h_dnpwL_vnNyk9-wnWvUdNqY5u5DlZ04pR6V_L-FgyABDUw"
+    "ref": "H_qQ12q5R3qwin4CXMMFAlZFrMfsqpnccuopNGHbuXsN_7APM7YmwXQLfAXLS-_KIxrVwf_8VhrhTdpjZ8kK0g"
 }
