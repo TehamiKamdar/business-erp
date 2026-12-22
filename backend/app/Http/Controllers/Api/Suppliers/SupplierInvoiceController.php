@@ -12,6 +12,7 @@ use App\Models\JournalEntry;
 use App\Models\SupplierInvoice;
 use App\Models\SupplierInvoiceItem;
 use App\Models\SupplierInvoiceStatusHistory;
+use App\Services\Accounting\JournalEntryService;
 use App\Services\AuditService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -931,7 +932,6 @@ class SupplierInvoiceController extends Controller
         return DB::transaction(function () use ($id) {
 
             $branchIds = $this->branchIds();
-
             $companyId = $this->companyId();
 
             $invoice = SupplierInvoice::where('id', $id)
@@ -942,30 +942,25 @@ class SupplierInvoiceController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            // Branch access is checked separately below.
-            if (!$invoice) {
-                $invoice = SupplierInvoice::where('id', $id)
-                    ->whereIn('branch_id', $branchIds)
-                    ->whereHas('branch', function ($query) use ($companyId) {
-                        $query->where('company_id', $companyId);
-                    })
-                    ->lockForUpdate()
-                    ->firstOrFail();
-            }
-
             abort_unless(
                 $invoice->status === 'draft',
                 422,
                 'Only draft supplier invoices can be posted.'
             );
 
+            // 1. Get active invoice items.
             $items = $invoice->items()
                 ->where('is_removed', false)
                 ->lockForUpdate()
                 ->get();
 
-            abort_if($items->isEmpty(), 422, 'Supplier invoice has no active items.');
+            abort_if(
+                $items->isEmpty(),
+                422,
+                'Supplier invoice has no active items.'
+            );
 
+            // 2. Get linked posted GRN.
             $goodsReceipt = GoodsReceipt::where('id', $invoice->goods_receipt_id)
                 ->whereHas('purchaseOrder', function ($query) use ($companyId) {
                     $query->whereHas('branch', function ($branchQuery) use ($companyId) {
@@ -981,7 +976,7 @@ class SupplierInvoiceController extends Controller
                 'Supplier invoice can only be posted against a posted goods receipt.'
             );
 
-            // Revalidate GRN quantities and calculate original GRN valuation.
+            // 3. Revalidate GRN quantities and calculate values.
             $grnValue = 0;
             $subtotal = 0;
             $discountAmount = 0;
@@ -996,7 +991,10 @@ class SupplierInvoiceController extends Controller
                     'Every supplier invoice item must be linked to a goods receipt item.'
                 );
 
-                $receiptItem = GoodsReceiptItem::where('id', $item->goods_receipt_item_id)
+                $receiptItem = GoodsReceiptItem::where(
+                    'id',
+                    $item->goods_receipt_item_id
+                )
                     ->where('goods_receipt_id', $goodsReceipt->id)
                     ->lockForUpdate()
                     ->firstOrFail();
@@ -1014,7 +1012,7 @@ class SupplierInvoiceController extends Controller
                     'Supplier invoice item does not match its goods receipt item.'
                 );
 
-                // Include other invoices' active items, but exclude this invoice.
+                // Exclude current invoice while checking previously invoiced quantity.
                 $alreadyInvoicedQuantity = SupplierInvoiceItem::where(
                         'goods_receipt_item_id',
                         $receiptItem->id
@@ -1026,8 +1024,9 @@ class SupplierInvoiceController extends Controller
                     })
                     ->sum('quantity');
 
-                $remainingQuantity = (float) $receiptItem->received_quantity
-                    - (float) $alreadyInvoicedQuantity;
+                $remainingQuantity =
+                    (float) $receiptItem->received_quantity -
+                    (float) $alreadyInvoicedQuantity;
 
                 abort_if(
                     (float) $item->quantity > $remainingQuantity,
@@ -1053,9 +1052,10 @@ class SupplierInvoiceController extends Controller
                 $discountAmount += $itemDiscount;
                 $taxAmount += $itemTax;
 
-                $totalAmount += $grossAmount - $itemDiscount + $itemTax;
+                $totalAmount +=
+                    $grossAmount - $itemDiscount + $itemTax;
 
-                // GRNI must be cleared using the original GRN valuation.
+                // GRNI is cleared using original GRN valuation.
                 $grnValue += $quantity * $grnUnitCost;
             }
 
@@ -1065,15 +1065,27 @@ class SupplierInvoiceController extends Controller
             $totalAmount = round($totalAmount, 2);
             $grnValue = round($grnValue, 2);
 
-            abort_if($totalAmount <= 0, 422, 'Supplier invoice total must be greater than zero.');
+            abort_if(
+                $totalAmount <= 0,
+                422,
+                'Supplier invoice total must be greater than zero.'
+            );
 
-            // Net invoice goods value after discount, excluding recoverable tax.
-            $invoiceGoodsValue = round($subtotal - $discountAmount, 2);
+            // 4. Calculate purchase price variance.
+            $invoiceGoodsValue = round(
+                $subtotal - $discountAmount,
+                2
+            );
 
-            // Positive = additional expense; negative = price gain/discount.
-            $priceVariance = round($invoiceGoodsValue - $grnValue, 2);
+            $priceVariance = round(
+                $invoiceGoodsValue - $grnValue,
+                2
+            );
 
-            $invoiceDate = Carbon::parse($invoice->invoice_date)->toDateString();
+            // 5. Find fiscal year and accounting period.
+            $invoiceDate = Carbon::parse(
+                $invoice->invoice_date
+            )->toDateString();
 
             $fiscalYear = FiscalYear::where('company_id', $companyId)
                 ->where('status', 'open')
@@ -1088,7 +1100,10 @@ class SupplierInvoiceController extends Controller
                 'No open fiscal year found for this supplier invoice date.'
             );
 
-            $period = AccountingPeriod::where('fiscal_year_id', $fiscalYear->id)
+            $period = AccountingPeriod::where(
+                'fiscal_year_id',
+                $fiscalYear->id
+            )
                 ->where('status', 'open')
                 ->where('start_date', '<=', $invoiceDate)
                 ->where('end_date', '>=', $invoiceDate)
@@ -1100,20 +1115,7 @@ class SupplierInvoiceController extends Controller
                 'No open accounting period found for this supplier invoice date.'
             );
 
-            // Prevent duplicate journal entries for this supplier invoice.
-            $sourceType = $invoice->getMorphClass();
-
-            $existingEntry = JournalEntry::where('company_id', $companyId)
-                ->where('source_type', $sourceType)
-                ->where('source_id', $invoice->id)
-                ->exists();
-
-            abort_if(
-                $existingEntry,
-                422,
-                'Accounting journal entry already exists for this supplier invoice.'
-            );
-
+            // 6. Validate required accounting accounts.
             $accounts = ChartOfAccount::where('company_id', $companyId)
                 ->whereIn('account_code', ['1140', '2111', '2160', '5290'])
                 ->where('status', true)
@@ -1130,69 +1132,25 @@ class SupplierInvoiceController extends Controller
 
             foreach (['1140', '2111', '2160'] as $code) {
                 abort_unless(
-                    $accounts[$code]->is_control_account,
+                    $accounts->get($code)->is_control_account,
                     422,
                     "Account {$code} must be configured as a control account."
                 );
             }
 
             abort_if(
-                $accounts['5290']->is_control_account,
+                $accounts->get('5290')->is_control_account,
                 422,
                 'Purchase Price Variance must not be a control account.'
             );
 
-            // Generate journal entry number.
-            $year = Carbon::parse($fiscalYear->start_date)->format('Y');
-            $prefix = "JE-{$year}-";
-
-            $lastSequence = DB::table('journal_entries')
-                ->where('company_id', $companyId)
-                ->where('entry_number', 'like', $prefix . '%')
-                ->selectRaw("
-                    COALESCE(
-                        MAX(CAST(SUBSTRING_INDEX(entry_number, '-', -1) AS UNSIGNED)),
-                        0
-                    ) as max_sequence
-                ")
-                ->value('max_sequence');
-
-            $entryNumber = $prefix . str_pad(
-                ((int) $lastSequence) + 1,
-                4,
-                '0',
-                STR_PAD_LEFT
-            );
-
-            $journalEntry = JournalEntry::create([
-                'company_id' => $companyId,
-                'branch_id' => $invoice->branch_id,
-                'fiscal_year_id' => $fiscalYear->id,
-                'accounting_period_id' => $period->id,
-                'entry_number' => $entryNumber,
-                'entry_date' => $invoiceDate,
-                'reference_number' => $invoice->supplier_invoice_number
-                    ?: $invoice->invoice_number,
-                'description' => 'Supplier invoice posted.',
-                'source_type' => $sourceType,
-                'source_id' => $invoice->id,
-                'status' => 'posted',
-                'total_debit' => $totalAmount,
-                'total_credit' => $totalAmount,
-                'created_by' => auth()->id(),
-                'posted_by' => auth()->id(),
-                'posted_at' => now(),
-            ]);
-
+            // 7. Prepare journal entry lines.
             $lines = [];
-            $lineNumber = 1;
 
             // Debit: GRNI at original GRN valuation.
             if ($grnValue > 0) {
                 $lines[] = [
-                    'journal_entry_id' => $journalEntry->id,
-                    'chart_of_account_id' => $accounts['2160']->id,
-                    'line_number' => $lineNumber++,
+                    'chart_of_account_id' => $accounts->get('2160')->id,
                     'description' => 'Clear goods received not invoiced.',
                     'debit' => $grnValue,
                     'credit' => 0,
@@ -1202,18 +1160,14 @@ class SupplierInvoiceController extends Controller
             // Debit or credit: Purchase Price Variance.
             if ($priceVariance > 0) {
                 $lines[] = [
-                    'journal_entry_id' => $journalEntry->id,
-                    'chart_of_account_id' => $accounts['5290']->id,
-                    'line_number' => $lineNumber++,
+                    'chart_of_account_id' => $accounts->get('5290')->id,
                     'description' => 'Purchase price variance.',
                     'debit' => $priceVariance,
                     'credit' => 0,
                 ];
             } elseif ($priceVariance < 0) {
                 $lines[] = [
-                    'journal_entry_id' => $journalEntry->id,
-                    'chart_of_account_id' => $accounts['5290']->id,
-                    'line_number' => $lineNumber++,
+                    'chart_of_account_id' => $accounts->get('5290')->id,
                     'description' => 'Purchase price variance.',
                     'debit' => 0,
                     'credit' => abs($priceVariance),
@@ -1223,9 +1177,7 @@ class SupplierInvoiceController extends Controller
             // Debit: Recoverable input tax.
             if ($taxAmount > 0) {
                 $lines[] = [
-                    'journal_entry_id' => $journalEntry->id,
-                    'chart_of_account_id' => $accounts['1140']->id,
-                    'line_number' => $lineNumber++,
+                    'chart_of_account_id' => $accounts->get('1140')->id,
                     'description' => 'Recoverable input tax on supplier invoice.',
                     'debit' => $taxAmount,
                     'credit' => 0,
@@ -1234,26 +1186,35 @@ class SupplierInvoiceController extends Controller
 
             // Credit: Supplier payable.
             $lines[] = [
-                'journal_entry_id' => $journalEntry->id,
-                'chart_of_account_id' => $accounts['2111']->id,
-                'line_number' => $lineNumber,
+                'chart_of_account_id' => $accounts->get('2111')->id,
                 'description' => 'Supplier payable.',
                 'debit' => 0,
                 'credit' => $totalAmount,
             ];
 
-            $totalDebit = round(array_sum(array_column($lines, 'debit')), 2);
-            $totalCredit = round(array_sum(array_column($lines, 'credit')), 2);
-
-            abort_if(
-                $totalDebit !== $totalCredit,
-                422,
-                'Supplier invoice journal entry is not balanced.'
+            // 8. Create and post journal entry through reusable service.
+            $journalEntry = app(JournalEntryService::class)->createAndPost(
+                data: [
+                    'branch_id' => $invoice->branch_id,
+                    'fiscal_year_id' => $fiscalYear->id,
+                    'accounting_period_id' => $period->id,
+                    'entry_date' => $invoiceDate,
+                    'reference_number' => $invoice->supplier_invoice_number
+                        ?: $invoice->invoice_number,
+                    'description' => 'Supplier invoice posted.',
+                    'lines' => $lines,
+                ],
+                companyId: $companyId,
+                source: $invoice,
+                actor: auth()->user(),
+                metadata: [
+                    'supplier_invoice_id' => $invoice->id,
+                    'goods_receipt_id' => $goodsReceipt->id,
+                    'purchase_order_id' => $goodsReceipt->purchase_order_id,
+                ]
             );
 
-            $journalEntry->lines()->createMany($lines);
-
-            // Update invoice totals and status.
+            // 9. Update supplier invoice totals and status.
             $oldValues = $invoice->only([
                 'status',
                 'subtotal',
@@ -1268,10 +1229,14 @@ class SupplierInvoiceController extends Controller
                 'discount_amount' => $discountAmount,
                 'tax_amount' => $taxAmount,
                 'total_amount' => $totalAmount,
-                'balance_amount' => round($totalAmount - (float) $invoice->paid_amount, 2),
+                'balance_amount' => round(
+                    $totalAmount - (float) $invoice->paid_amount,
+                    2
+                ),
                 'status' => 'posted',
             ]);
 
+            // 10. Audit supplier invoice posting.
             app(AuditService::class)->log(
                 $invoice,
                 'posted',
@@ -1295,11 +1260,10 @@ class SupplierInvoiceController extends Controller
                     'items.unit',
                     'items.goodsReceiptItem',
                 ]),
-                'journal_entry' => $journalEntry->load('lines'),
+                'journal_entry' => $journalEntry->load('lines.account'),
             ]);
         });
     }
-
 
     public function cancel(string $id)
     {
@@ -1419,103 +1383,36 @@ class SupplierInvoiceController extends Controller
                     'No open accounting period found for cancellation date.'
                 );
 
-                // Generate reversal journal entry number.
-                $year = Carbon::parse($fiscalYear->start_date)->format('Y');
-                $prefix = "JE-{$year}-";
-
-                $lastSequence = DB::table('journal_entries')
-                    ->where('company_id', $companyId)
-                    ->where('entry_number', 'like', $prefix . '%')
-                    ->selectRaw("
-                        COALESCE(
-                            MAX(CAST(SUBSTRING_INDEX(entry_number, '-', -1) AS UNSIGNED)),
-                            0
-                        ) as max_sequence
-                    ")
-                    ->value('max_sequence');
-
-                $entryNumber = $prefix . str_pad(
-                    ((int) $lastSequence) + 1,
-                    4,
-                    '0',
-                    STR_PAD_LEFT
-                );
-
-                // Calculate reversed totals.
-                $reversalDebit = round(
-                    (float) $originalEntry->total_credit,
-                    2
-                );
-
-                $reversalCredit = round(
-                    (float) $originalEntry->total_debit,
-                    2
-                );
-
-                $reversalEntry = JournalEntry::create([
-                    'company_id' => $companyId,
-                    'branch_id' => $originalEntry->branch_id,
-                    'fiscal_year_id' => $fiscalYear->id,
-                    'accounting_period_id' => $period->id,
-                    'entry_number' => $entryNumber,
-                    'entry_date' => $reversalDate,
-                    'reference_number' => $originalEntry->entry_number,
-                    'description' => 'Reversal of supplier invoice journal entry.',
-                    'source_type' => $reversalSourceType,
-                    'source_id' => $originalEntry->id,
-                    'status' => 'posted',
-                    'total_debit' => $reversalDebit,
-                    'total_credit' => $reversalCredit,
-                    'created_by' => auth()->id(),
-                    'posted_by' => auth()->id(),
-                    'posted_at' => now(),
-                ]);
-
-                // Reverse every original journal entry line.
+                // Build reversed journal entry lines.
                 $reversalLines = [];
-                $lineNumber = 1;
 
                 foreach ($originalLines as $line) {
                     $reversalLines[] = [
-                        'journal_entry_id' => $reversalEntry->id,
                         'chart_of_account_id' => $line->chart_of_account_id,
-                        'line_number' => $lineNumber++,
                         'description' => 'Reversal: ' . $line->description,
                         'debit' => $line->credit,
                         'credit' => $line->debit,
                     ];
                 }
 
-                $actualDebit = round(
-                    array_sum(array_column($reversalLines, 'debit')),
-                    2
-                );
-
-                $actualCredit = round(
-                    array_sum(array_column($reversalLines, 'credit')),
-                    2
-                );
-
-                abort_if(
-                    abs($actualDebit - $actualCredit) > 0.01,
-                    422,
-                    'Reversal journal entry is not balanced.'
-                );
-
-                $reversalEntry->lines()->createMany($reversalLines);
-
-                app(AuditService::class)->log(
-                    $reversalEntry,
-                    'posted',
-                    [],
-                    [
-                        'status' => 'posted',
-                        'entry_number' => $reversalEntry->entry_number,
+                // Create and post reversal through JournalEntryService.
+                $reversalEntry = app(JournalEntryService::class)->createAndPost(
+                    data: [
+                        'branch_id' => $originalEntry->branch_id,
+                        'fiscal_year_id' => $fiscalYear->id,
+                        'accounting_period_id' => $period->id,
+                        'entry_date' => $reversalDate,
+                        'reference_number' => $originalEntry->entry_number,
+                        'description' => 'Reversal of supplier invoice journal entry.',
+                        'lines' => $reversalLines,
+                    ],
+                    companyId: $companyId,
+                    source: $originalEntry,
+                    actor: auth()->user(),
+                    metadata: [
                         'original_journal_entry_id' => $originalEntry->id,
-                        'source_type' => $reversalEntry->source_type,
-                        'source_id' => $reversalEntry->source_id,
-                        'total_debit' => $reversalDebit,
-                        'total_credit' => $reversalCredit,
+                        'supplier_invoice_id' => $invoice->id,
+                        'reversal_reason' => 'Supplier invoice cancelled.',
                     ]
                 );
             }

@@ -13,6 +13,7 @@ use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
 use App\Models\StockBalance;
 use App\Models\StockMovement;
+use App\Services\Accounting\JournalEntryService;
 use App\Services\AuditService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -1025,6 +1026,7 @@ class GoodsReceiptController extends Controller
     }
 
 
+
     private function createGoodsReceiptJournalEntry(
         GoodsReceipt $goodsReceipt,
         $receiptItems,
@@ -1032,33 +1034,15 @@ class GoodsReceiptController extends Controller
         string $companyId
     ): JournalEntry {
 
-        $branchId = $purchaseOrder->branch_id;
-        $audit = app(AuditService::class);
+        $receiptDate = \Carbon\Carbon::parse(
+            $goodsReceipt->receipt_date
+        )->toDateString();
 
-        // 11.1 Create and post accounting journal entry for GRN.
-
-        // Prevent duplicate journal entry for this GRN.
-        $sourceType = $goodsReceipt->getMorphClass();
-
-        $existingEntry = JournalEntry::where('company_id', $companyId)
-            ->where('source_type', $sourceType)
-            ->where('source_id', $goodsReceipt->id)
-            ->exists();
-
-        abort_if(
-            $existingEntry,
-            422,
-            'Accounting journal entry already exists for this goods receipt.'
-        );
-
-        // Lock fiscal year to serialize system-generated entry numbering.
-        $receiptDate = \Carbon\Carbon::parse($goodsReceipt->receipt_date)->toDateString();
-
+        // Find open fiscal year.
         $fiscalYear = FiscalYear::where('company_id', $companyId)
             ->where('status', 'open')
             ->where('start_date', '<=', $receiptDate)
             ->where('end_date', '>=', $receiptDate)
-            ->lockForUpdate()
             ->first();
 
         abort_unless(
@@ -1067,7 +1051,7 @@ class GoodsReceiptController extends Controller
             'No open fiscal year found for this goods receipt date.'
         );
 
-        // Find the corresponding open accounting period.
+        // Find open accounting period.
         $period = AccountingPeriod::where('fiscal_year_id', $fiscalYear->id)
             ->where('status', 'open')
             ->where('start_date', '<=', $receiptDate)
@@ -1080,7 +1064,7 @@ class GoodsReceiptController extends Controller
             'No open accounting period found for this goods receipt date.'
         );
 
-        // Get system control accounts.
+        // Find system control accounts.
         $accounts = ChartOfAccount::where('company_id', $companyId)
             ->whereIn('account_code', ['1131', '2160'])
             ->where('status', true)
@@ -1094,17 +1078,15 @@ class GoodsReceiptController extends Controller
             'Inventory Control or GRNI account is missing or inactive.'
         );
 
-        // Calculate total received inventory value.
+        // Calculate inventory value.
         $totalInventoryValue = 0;
 
         foreach ($receiptItems as $receiptItem) {
-            $lineValue = round(
+            $totalInventoryValue += round(
                 (float) $receiptItem->received_quantity *
                 (float) $receiptItem->unit_cost,
                 2
             );
-
-            $totalInventoryValue += $lineValue;
         }
 
         $totalInventoryValue = round($totalInventoryValue, 2);
@@ -1115,78 +1097,40 @@ class GoodsReceiptController extends Controller
             'Goods receipt inventory value must be greater than zero.'
         );
 
-        // Generate system journal entry number.
-        $year = \Carbon\Carbon::parse($fiscalYear->start_date)->format('Y');
-        $prefix = "JE-{$year}-";
-
-        $lastSequence = DB::table('journal_entries')
-            ->where('company_id', $companyId)
-            ->where('entry_number', 'like', $prefix . '%')
-            ->selectRaw(
-                "COALESCE(MAX(CAST(SUBSTRING_INDEX(entry_number, '-', -1) AS UNSIGNED)), 0) as max_sequence"
-            )
-            ->value('max_sequence');
-
-        $entryNumber = $prefix . str_pad(
-            ((int) $lastSequence) + 1,
-            4,
-            '0',
-            STR_PAD_LEFT
+        // Create accounting entry through reusable service.
+        return app(JournalEntryService::class)->createAndPost(
+            data: [
+                'branch_id' => $purchaseOrder->branch_id,
+                'fiscal_year_id' => $fiscalYear->id,
+                'accounting_period_id' => $period->id,
+                'entry_date' => $receiptDate,
+                'reference_number' => $goodsReceipt->receipt_number,
+                'description' => 'Inventory received through goods receipt.',
+                'lines' => [
+                    [
+                        'chart_of_account_id' => $accounts->get('1131')->id,
+                        'description' => 'Inventory received against GRN.',
+                        'debit' => $totalInventoryValue,
+                        'credit' => 0,
+                    ],
+                    [
+                        'chart_of_account_id' => $accounts->get('2160')->id,
+                        'description' => 'Goods received not yet invoiced.',
+                        'debit' => 0,
+                        'credit' => $totalInventoryValue,
+                    ],
+                ],
+            ],
+            companyId: $companyId,
+            source: $goodsReceipt,
+            actor: auth()->user(),
+            metadata: [
+                'goods_receipt_id' => $goodsReceipt->id,
+                'purchase_order_id' => $purchaseOrder->id,
+            ]
         );
-
-        // Create posted journal entry.
-        $journalEntry = JournalEntry::create([
-            'company_id' => $companyId,
-            'branch_id' => $branchId,
-            'fiscal_year_id' => $fiscalYear->id,
-            'accounting_period_id' => $period->id,
-            'entry_number' => $entryNumber,
-            'entry_date' => $receiptDate,
-            'reference_number' => $goodsReceipt->receipt_number,
-            'description' => 'Inventory received through goods receipt.',
-            'source_type' => $sourceType,
-            'source_id' => $goodsReceipt->id,
-            'status' => 'posted',
-            'total_debit' => $totalInventoryValue,
-            'total_credit' => $totalInventoryValue,
-            'created_by' => auth()->id(),
-            'posted_by' => auth()->id(),
-            'posted_at' => now(),
-        ]);
-
-        // Debit Inventory Control.
-        $journalEntry->lines()->create([
-            'chart_of_account_id' => $accounts->get('1131')->id,
-            'line_number' => 1,
-            'description' => 'Inventory received against GRN.',
-            'debit' => $totalInventoryValue,
-            'credit' => 0,
-        ]);
-
-        // Credit Goods Received Not Invoiced.
-        $journalEntry->lines()->create([
-            'chart_of_account_id' => $accounts->get('2160')->id,
-            'line_number' => 2,
-            'description' => 'Goods received not yet invoiced.',
-            'debit' => 0,
-            'credit' => $totalInventoryValue,
-        ]);
-
-        // Audit accounting entry.
-        $audit->log(
-            $journalEntry,
-            'posted',
-            null,
-            $journalEntry->load('lines')->toArray(),
-            'GRN accounting journal entry created and posted.',
-            ['goods_receipt_id' => $goodsReceipt->id],
-            auth()->user(),
-            $companyId,
-            $branchId
-        );
-
-        return $journalEntry;
     }
+
 
 
     public function cancel($id)

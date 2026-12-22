@@ -46,11 +46,7 @@ Route::prefix('journal-entries')->group(function () {
 
     Route::post('/{entryId}/post', [JournalEntryController::class, 'post'])
         ->middleware('permission:journal_entries.post');
-
-    Route::post('/{entryId}/reverse', [JournalEntryController::class, 'reverse'])
-        ->middleware('permission:journal_entries.reverse');
 });
-
 
 // Fiscal Years
 Route::prefix('fiscal-years')->group(function () {

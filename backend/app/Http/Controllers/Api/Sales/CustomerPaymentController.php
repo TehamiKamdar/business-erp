@@ -3,21 +3,23 @@
 namespace App\Http\Controllers\Api\Sales;
 
 use App\Http\Controllers\Controller;
+use App\Models\AccountingPeriod;
 use App\Models\Branch;
 use App\Models\CashBankAccount;
+use App\Models\ChartOfAccount;
 use App\Models\Customer;
 use App\Models\CustomerPayment;
-use App\Models\PaymentMethod;
-use App\Models\SalesInvoice;
-use App\Models\AccountingPeriod;
-use App\Models\ChartOfAccount;
+use App\Models\CustomerPaymentAllocation;
 use App\Models\FiscalYear;
 use App\Models\JournalEntry;
+use App\Models\PaymentMethod;
+use App\Models\SalesInvoice;
+use App\Services\Accounting\JournalEntryService;
 use App\Services\AuditService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
-use App\Models\CustomerPaymentAllocation;
 
 class CustomerPaymentController extends Controller
 {
@@ -621,11 +623,78 @@ class CustomerPaymentController extends Controller
                 }
             }
 
+            $paymentDate = \Carbon\Carbon::parse(
+                $payment->payment_date
+            )->toDateString();
+
+            $amount = round((float) $payment->amount, 2);
+
+            abort_if(
+                $amount <= 0,
+                422,
+                'Customer payment amount must be greater than zero.'
+            );
+
+            // Validate fiscal year.
+            $fiscalYear = FiscalYear::where('company_id', $companyId)
+                ->where('status', 'open')
+                ->where('start_date', '<=', $paymentDate)
+                ->where('end_date', '>=', $paymentDate)
+                ->lockForUpdate()
+                ->first();
+
+            abort_unless(
+                $fiscalYear !== null,
+                422,
+                'No open fiscal year found for this customer payment date.'
+            );
+
+            // Validate accounting period.
+            $period = AccountingPeriod::where('fiscal_year_id', $fiscalYear->id)
+                ->where('status', 'open')
+                ->where('start_date', '<=', $paymentDate)
+                ->where('end_date', '>=', $paymentDate)
+                ->first();
+
+            abort_unless(
+                $period !== null,
+                422,
+                'No open accounting period found for this customer payment date.'
+            );
+
+            // Validate mapped Cash/Bank chart of account.
+            $cashAccount = ChartOfAccount::where('company_id', $companyId)
+                ->whereKey($account->chart_of_account_id)
+                ->where('status', true)
+                ->first();
+
+            abort_unless(
+                $cashAccount !== null &&
+                $cashAccount->is_control_account === false &&
+                $cashAccount->account_type === 'asset' &&
+                $cashAccount->normal_balance === 'debit',
+                422,
+                'Mapped cash/bank chart of account is invalid or inactive.'
+            );
+
+            // Validate Accounts Receivable Control account.
+            $receivableAccount = ChartOfAccount::where('company_id', $companyId)
+                ->where('account_code', '1121')
+                ->where('status', true)
+                ->where('is_control_account', true)
+                ->first();
+
+            abort_unless(
+                $receivableAccount !== null,
+                422,
+                'Accounts Receivable Control account is missing or inactive.'
+            );
+
             // Update cash/bank account balance.
             $oldAccountValues = $account->getOriginal();
 
             $newAccountBalance = round(
-                (float) $account->current_balance + (float) $payment->amount,
+                (float) $account->current_balance + $amount,
                 2
             );
 
@@ -660,7 +729,7 @@ class CustomerPaymentController extends Controller
                 'reference_number' => $payment->receipt_number,
                 'description' => 'Customer payment received.',
                 'balance_after' => $newAccountBalance,
-                'created_by' => auth()->id(),
+                'created_by' => Auth::id(),
                 'posted_at' => now(),
             ]);
 
@@ -742,11 +811,41 @@ class CustomerPaymentController extends Controller
                 );
             }
 
-            // Create and post accounting journal entry.
-            $journalEntry = $this->createCustomerPaymentJournalEntry(
-                $payment,
-                $account,
-                $companyId
+            // Prepare accounting journal entry lines.
+            $lines = [
+                [
+                    'chart_of_account_id' => $cashAccount->id,
+                    'description' => 'Customer payment received.',
+                    'debit' => $amount,
+                    'credit' => 0,
+                ],
+                [
+                    'chart_of_account_id' => $receivableAccount->id,
+                    'description' => 'Customer receivable settled.',
+                    'debit' => 0,
+                    'credit' => $amount,
+                ],
+            ];
+
+            // Create and post accounting entry through service.
+            $journalEntry = app(JournalEntryService::class)->createAndPost(
+                data: [
+                    'branch_id' => $payment->branch_id,
+                    'fiscal_year_id' => $fiscalYear->id,
+                    'accounting_period_id' => $period->id,
+                    'entry_date' => $paymentDate,
+                    'reference_number' => $payment->receipt_number,
+                    'description' => 'Customer payment received.',
+                    'lines' => $lines,
+                ],
+                companyId: $companyId,
+                source: $payment,
+                actor: auth()->user(),
+                metadata: [
+                    'customer_payment_id' => $payment->id,
+                    'cash_bank_account_id' => $account->id,
+                    'cash_bank_transaction_id' => $transaction->id,
+                ]
             );
 
             // Mark payment as posted.
@@ -794,172 +893,6 @@ class CustomerPaymentController extends Controller
         ]);
     }
 
-    private function createCustomerPaymentJournalEntry(
-        CustomerPayment $payment,
-        CashBankAccount $cashBankAccount,
-        string $companyId
-    ): JournalEntry {
-
-        $branchId = $payment->branch_id;
-        $paymentDate = \Carbon\Carbon::parse($payment->payment_date)->toDateString();
-
-        // Prevent duplicate journal entry for this payment.
-        $sourceType = $payment->getMorphClass();
-
-        $existingEntry = JournalEntry::where('company_id', $companyId)
-            ->where('source_type', $sourceType)
-            ->where('source_id', $payment->id)
-            ->exists();
-
-        abort_if(
-            $existingEntry,
-            422,
-            'Accounting journal entry already exists for this customer payment.'
-        );
-
-        // Lock fiscal year to serialize system-generated entry numbering.
-        $fiscalYear = FiscalYear::where('company_id', $companyId)
-            ->where('status', 'open')
-            ->where('start_date', '<=', $paymentDate)
-            ->where('end_date', '>=', $paymentDate)
-            ->lockForUpdate()
-            ->first();
-
-        abort_unless(
-            $fiscalYear !== null,
-            422,
-            'No open fiscal year found for this customer payment date.'
-        );
-
-        // Find corresponding open accounting period.
-        $period = AccountingPeriod::where('fiscal_year_id', $fiscalYear->id)
-            ->where('status', 'open')
-            ->where('start_date', '<=', $paymentDate)
-            ->where('end_date', '>=', $paymentDate)
-            ->first();
-
-        abort_unless(
-            $period !== null,
-            422,
-            'No open accounting period found for this customer payment date.'
-        );
-
-        // Get mapped cash/bank account and Accounts Receivable Control.
-        $accounts = ChartOfAccount::where('company_id', $companyId)
-            ->whereIn('id', [
-                $cashBankAccount->chart_of_account_id,
-            ])
-            ->where('status', true)
-            ->get()
-            ->keyBy('id');
-
-        $cashAccount = $accounts->get($cashBankAccount->chart_of_account_id);
-
-        abort_unless(
-            $cashAccount !== null &&
-            $cashAccount->is_control_account === false &&
-            $cashAccount->account_type === 'asset' &&
-            $cashAccount->normal_balance === 'debit',
-            422,
-            'Mapped cash/bank chart of account is invalid or inactive.'
-        );
-
-        $receivableAccount = ChartOfAccount::where('company_id', $companyId)
-            ->where('account_code', '1121')
-            ->where('status', true)
-            ->where('is_control_account', true)
-            ->first();
-
-        abort_unless(
-            $receivableAccount !== null,
-            422,
-            'Accounts Receivable Control account is missing or inactive.'
-        );
-
-        $amount = round((float) $payment->amount, 2);
-
-        abort_if(
-            $amount <= 0,
-            422,
-            'Customer payment amount must be greater than zero.'
-        );
-
-        // Generate system journal entry number.
-        $year = \Carbon\Carbon::parse($fiscalYear->start_date)->format('Y');
-        $prefix = "JE-{$year}-";
-
-        $lastSequence = DB::table('journal_entries')
-            ->where('company_id', $companyId)
-            ->where('entry_number', 'like', $prefix . '%')
-            ->selectRaw(
-                "COALESCE(MAX(CAST(SUBSTRING_INDEX(entry_number, '-', -1) AS UNSIGNED)), 0) as max_sequence"
-            )
-            ->value('max_sequence');
-
-        $entryNumber = $prefix . str_pad(
-            ((int) $lastSequence) + 1,
-            4,
-            '0',
-            STR_PAD_LEFT
-        );
-
-        // Create posted journal entry.
-        $journalEntry = JournalEntry::create([
-            'company_id' => $companyId,
-            'branch_id' => $branchId,
-            'fiscal_year_id' => $fiscalYear->id,
-            'accounting_period_id' => $period->id,
-            'entry_number' => $entryNumber,
-            'entry_date' => $paymentDate,
-            'reference_number' => $payment->receipt_number,
-            'description' => 'Customer payment received.',
-            'source_type' => $sourceType,
-            'source_id' => $payment->id,
-            'status' => 'posted',
-            'total_debit' => $amount,
-            'total_credit' => $amount,
-            'created_by' => auth()->id(),
-            'posted_by' => auth()->id(),
-            'posted_at' => now(),
-        ]);
-
-        // Debit mapped Cash/Bank account.
-        $journalEntry->lines()->create([
-            'chart_of_account_id' => $cashAccount->id,
-            'line_number' => 1,
-            'description' => 'Customer payment received.',
-            'debit' => $amount,
-            'credit' => 0,
-        ]);
-
-        // Credit Accounts Receivable Control.
-        $journalEntry->lines()->create([
-            'chart_of_account_id' => $receivableAccount->id,
-            'line_number' => 2,
-            'description' => 'Customer receivable settled.',
-            'debit' => 0,
-            'credit' => $amount,
-        ]);
-
-        // Audit accounting entry.
-        $this->auditService->log(
-            $journalEntry,
-            'posted',
-            null,
-            $journalEntry->load('lines')->toArray(),
-            'Customer payment accounting journal entry created and posted.',
-            [
-                'customer_payment_id' => $payment->id,
-                'cash_bank_account_id' => $cashBankAccount->id,
-            ],
-            null,
-            $companyId,
-            $branchId
-        );
-
-        return $journalEntry;
-    }
-
     public function cancel(string $paymentId)
     {
         $companyId = $this->companyId();
@@ -981,13 +914,15 @@ class CustomerPaymentController extends Controller
                 ]);
             }
 
-            if (!in_array($payment->status, ['draft', 'posted'])) {
+            if (!in_array($payment->status, ['draft', 'posted'], true)) {
                 throw ValidationException::withMessages([
                     'status' => 'This payment cannot be cancelled.',
                 ]);
             }
 
             $oldPaymentValues = $payment->getOriginal();
+
+            $reversalEntry = null;
 
             // Draft payment: no financial reversal required.
             if ($payment->status === 'draft') {
@@ -1011,7 +946,107 @@ class CustomerPaymentController extends Controller
                 return $payment;
             }
 
-            // Posted payment: reverse cash/bank transaction.
+            // Find original posted journal entry.
+            $originalEntry = JournalEntry::where('company_id', $companyId)
+                ->where('source_type', $payment->getMorphClass())
+                ->where('source_id', $payment->id)
+                ->lockForUpdate()
+                ->first();
+
+            abort_unless(
+                $originalEntry !== null,
+                422,
+                'Original accounting journal entry not found.'
+            );
+
+            abort_unless(
+                $originalEntry->status === 'posted',
+                422,
+                'Original journal entry is not posted.'
+            );
+
+            $originalLines = $originalEntry->lines()
+                ->lockForUpdate()
+                ->get();
+
+            abort_if(
+                $originalLines->isEmpty(),
+                422,
+                'Original journal entry has no lines.'
+            );
+
+            // Prevent duplicate reversal.
+            $existingReversal = JournalEntry::where('company_id', $companyId)
+                ->where('source_type', $originalEntry->getMorphClass())
+                ->where('source_id', $originalEntry->id)
+                ->exists();
+
+            abort_if(
+                $existingReversal,
+                422,
+                'Reversal journal entry already exists.'
+            );
+
+            // Validate reversal date and accounting period.
+            $reversalDate = now()->toDateString();
+
+            $fiscalYear = FiscalYear::where('company_id', $companyId)
+                ->where('status', 'open')
+                ->where('start_date', '<=', $reversalDate)
+                ->where('end_date', '>=', $reversalDate)
+                ->lockForUpdate()
+                ->first();
+
+            abort_unless(
+                $fiscalYear !== null,
+                422,
+                'No open fiscal year found for cancellation date.'
+            );
+
+            $period = AccountingPeriod::where('fiscal_year_id', $fiscalYear->id)
+                ->where('status', 'open')
+                ->where('start_date', '<=', $reversalDate)
+                ->where('end_date', '>=', $reversalDate)
+                ->first();
+
+            abort_unless(
+                $period !== null,
+                422,
+                'No open accounting period found for cancellation date.'
+            );
+
+            // Prepare reversed journal entry lines.
+            $reversalLines = $originalLines->map(function ($line) {
+                return [
+                    'chart_of_account_id' => $line->chart_of_account_id,
+                    'description' => 'Reversal: ' . $line->description,
+                    'debit' => $line->credit,
+                    'credit' => $line->debit,
+                ];
+            })->values()->all();
+
+            // Create and post reversal through JournalEntryService.
+            $reversalEntry = app(JournalEntryService::class)->createAndPost(
+                data: [
+                    'branch_id' => $originalEntry->branch_id,
+                    'fiscal_year_id' => $fiscalYear->id,
+                    'accounting_period_id' => $period->id,
+                    'entry_date' => $reversalDate,
+                    'reference_number' => $originalEntry->entry_number,
+                    'description' => 'Reversal of customer payment journal entry.',
+                    'lines' => $reversalLines,
+                ],
+                companyId: $companyId,
+                source: $originalEntry,
+                actor: Auth::user(),
+                metadata: [
+                    'customer_payment_id' => $payment->id,
+                    'original_journal_entry_id' => $originalEntry->id,
+                    'reversal_reason' => 'Customer payment cancellation.',
+                ]
+            );
+
+            // Reverse cash/bank transaction.
             $account = CashBankAccount::where('company_id', $companyId)
                 ->where('branch_id', $payment->branch_id)
                 ->whereKey($payment->cash_bank_account_id)
@@ -1086,7 +1121,7 @@ class CustomerPaymentController extends Controller
                     $statusHistory = $invoice->statusHistories()->create([
                         'old_status' => $oldStatus,
                         'new_status' => $newStatus,
-                        'changed_by' => auth()->id(),
+                        'changed_by' => Auth::id(),
                         'notes' => 'Invoice status restored through customer payment cancellation.',
                     ]);
 
@@ -1145,10 +1180,10 @@ class CustomerPaymentController extends Controller
                 $payment->branch_id
             );
 
-            // Create a separate reversal transaction.
+            // Create separate reversal cash/bank transaction.
             $reversalTransaction = $account->transactions()->create([
                 'branch_id' => $payment->branch_id,
-                'transaction_date' => now()->toDateString(),
+                'transaction_date' => $reversalDate,
                 'transaction_type' => 'customer_receipt',
                 'direction' => 'out',
                 'amount' => $payment->amount,
@@ -1158,7 +1193,7 @@ class CustomerPaymentController extends Controller
                 'reference_number' => 'REV-' . $payment->receipt_number,
                 'description' => 'Reversal of customer receipt ' . $payment->receipt_number,
                 'balance_after' => $newAccountBalance,
-                'created_by' => auth()->id(),
+                'created_by' => Auth::id(),
                 'posted_at' => now(),
             ]);
 
@@ -1190,6 +1225,7 @@ class CustomerPaymentController extends Controller
                 [
                     'original_transaction_id' => $originalTransaction->id,
                     'reversal_transaction_id' => $reversalTransaction->id,
+                    'reversal_journal_entry_id' => $reversalEntry->id,
                 ],
                 null,
                 $companyId,
@@ -1209,6 +1245,9 @@ class CustomerPaymentController extends Controller
                 'creator',
                 'allocations.salesInvoice',
             ]),
+            'reversal_journal_entry' => isset($reversalEntry)
+                ? $reversalEntry->load('lines.account')
+                : null,
         ]);
     }
 }
