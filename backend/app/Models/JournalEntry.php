@@ -8,73 +8,59 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 
-class JournalEntry extends Model
-{
-    use HasUuids;
+public function createAndPost(
+        array $data,
+        string $companyId,
+        EloquentModel $source,
+        ?EloquentModel $actor = null,
+        array $metadata = []
+    ): JournalEntry {
+        return DB::transaction(function () use (
+            $data,
+            $companyId,
+            $source,
+            $actor,
+            $metadata
+        ) {
+            $existing = $this->findBySource($source, $companyId);
 
-    protected $fillable = [
-        'company_id',
-        'branch_id',
-        'fiscal_year_id',
-        'accounting_period_id',
-        'entry_number',
-        'entry_date',
-        'reference_number',
-        'description',
-        'source_type',
-        'source_id',
-        'status',
-        'total_debit',
-        'total_credit',
-        'created_by',
-        'posted_by',
-        'posted_at',
-    ];
+            if ($existing) {
+                throw ValidationException::withMessages([
+                    'source' => 'A journal entry already exists for this source document.',
+                ]);
+            }
 
-    protected $casts = [
-        'entry_date' => 'date',
-        'total_debit' => 'decimal:2',
-        'total_credit' => 'decimal:2',
-        'posted_at' => 'datetime',
-    ];
+            // Lock fiscal year before generating the sequence number.
+            // This prevents concurrent transactions generating the same number.
+            $fiscalYear = FiscalYear::whereKey($data['fiscal_year_id'])
+                ->where('company_id', $companyId)
+                ->where('status', 'open')
+                ->lockForUpdate()
+                ->first();
 
-    public function company(): BelongsTo
-    {
-        return $this->belongsTo(Company::class);
+            if (!$fiscalYear) {
+                throw ValidationException::withMessages([
+                    'fiscal_year_id' => 'Selected fiscal year is invalid or closed.',
+                ]);
+            }
+
+            $data['entry_number'] = $data['entry_number']
+                ?? $this->generateEntryNumber(
+                    $companyId,
+                    $data['entry_date'],
+                    $data['fiscal_year_id']
+                );
+
+            $data['source_type'] = $source->getMorphClass();
+            $data['source_id'] = $source->getKey();
+
+            return $this->createEntry(
+                data: $data,
+                companyId: $companyId,
+                isManual: false,
+                shouldPost: true,
+                actor: $actor,
+                metadata: $metadata
+            );
+        });
     }
-
-    public function branch(): BelongsTo
-    {
-        return $this->belongsTo(Branch::class);
-    }
-
-    public function fiscalYear(): BelongsTo
-    {
-        return $this->belongsTo(FiscalYear::class);
-    }
-
-    public function accountingPeriod(): BelongsTo
-    {
-        return $this->belongsTo(AccountingPeriod::class);
-    }
-
-    public function lines(): HasMany
-    {
-        return $this->hasMany(JournalEntryLine::class);
-    }
-
-    public function creator(): BelongsTo
-    {
-        return $this->belongsTo(User::class, 'created_by');
-    }
-
-    public function poster(): BelongsTo
-    {
-        return $this->belongsTo(User::class, 'posted_by');
-    }
-
-    public function source(): MorphTo
-    {
-        return $this->morphTo();
-    }
-}

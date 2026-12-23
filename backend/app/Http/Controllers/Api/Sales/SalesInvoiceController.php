@@ -3,11 +3,17 @@
 namespace App\Http\Controllers\Api\Sales;
 
 use App\Http\Controllers\Controller;
+use App\Models\AccountingPeriod;
+use App\Models\ChartOfAccount;
 use App\Models\Delivery;
 use App\Models\DeliveryItem;
+use App\Models\FiscalYear;
 use App\Models\SalesInvoice;
+use App\Services\Accounting\JournalEntryService;
 use App\Services\AuditService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -980,4 +986,240 @@ class SalesInvoiceController extends Controller
         ]);
     }
 
+    public function post(
+        string $id,
+        AuditService $auditService,
+        JournalEntryService $journalEntryService
+    ) {
+        $user = Auth::user();
+
+        $companyId = $user->branches()
+            ->value('company_id');
+
+        $branchIds = $user->branches()
+            ->pluck('branches.id');
+
+        $invoice = DB::transaction(function () use (
+            $id,
+            $companyId,
+            $branchIds,
+            $auditService,
+            $journalEntryService,
+            $user
+        ) {
+
+            /** @var SalesInvoice $invoice */
+            $invoice = SalesInvoice::query()
+                ->whereKey($id)
+                ->whereHas('branch', function ($query) use (
+                    $companyId,
+                    $branchIds
+                ) {
+                    $query->where('company_id', $companyId)
+                        ->whereIn('branches.id', $branchIds);
+                })
+                ->with('items')
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($invoice->status !== 'approved') {
+                throw ValidationException::withMessages([
+                    'invoice' => 'Only approved sales invoices can be posted.',
+                ]);
+            }
+
+            if ($invoice->items->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'invoice' => 'An invoice without items cannot be posted.',
+                ]);
+            }
+
+            if ((float) $invoice->total_amount <= 0) {
+                throw ValidationException::withMessages([
+                    'invoice' => 'Invoice total must be greater than zero.',
+                ]);
+            }
+
+            $invoiceDate = Carbon::parse($invoice->invoice_date);
+
+            // Find open fiscal year for invoice date
+            $fiscalYear = FiscalYear::query()
+                ->where('company_id', $companyId)
+                ->where('status', 'open')
+                ->whereDate('start_date', '<=', $invoiceDate)
+                ->whereDate('end_date', '>=', $invoiceDate)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$fiscalYear) {
+                throw ValidationException::withMessages([
+                    'fiscal_year_id' => 'No open fiscal year exists for the invoice date.',
+                ]);
+            }
+
+            // Find open accounting period
+            $period = AccountingPeriod::query()
+                ->where('fiscal_year_id', $fiscalYear->id)
+                ->where('status', 'open')
+                ->whereDate('start_date', '<=', $invoiceDate)
+                ->whereDate('end_date', '>=', $invoiceDate)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$period) {
+                throw ValidationException::withMessages([
+                    'accounting_period_id' => 'No open accounting period exists for the invoice date.',
+                ]);
+            }
+
+            // Resolve required accounts
+            $accounts = ChartOfAccount::query()
+                ->where('company_id', $companyId)
+                ->whereIn('account_code', [
+                    '1121',
+                    '2120',
+                    '4100',
+                    '4300',
+                ])
+                ->where('is_active', true)
+                ->get()
+                ->keyBy('account_code');
+
+            foreach (['1121', '2120', '4100', '4300'] as $code) {
+                if (!$accounts->has($code)) {
+                    throw ValidationException::withMessages([
+                        'accounts' => "Required chart of account {$code} is missing or inactive.",
+                    ]);
+                }
+            }
+
+            $subtotal = round((float) $invoice->subtotal, 2);
+            $discount = round((float) $invoice->discount_amount, 2);
+            $tax = round((float) $invoice->tax_amount, 2);
+            $total = round((float) $invoice->total_amount, 2);
+
+            // Verify invoice totals before posting
+            $calculatedTotal = round(
+                $subtotal - $discount + $tax,
+                2
+            );
+
+            if (abs($calculatedTotal - $total) > 0.01) {
+                throw ValidationException::withMessages([
+                    'invoice' => 'Invoice totals do not reconcile.',
+                ]);
+            }
+
+            $lines = [];
+
+            // Accounts Receivable debit
+            $lines[] = [
+                'chart_of_account_id' => $accounts['1121']->id,
+                'description' => 'Customer receivable - ' . $invoice->invoice_number,
+                'debit' => $total,
+                'credit' => 0,
+            ];
+
+            // Sales Revenue credit
+            if ($subtotal > 0) {
+                $lines[] = [
+                    'chart_of_account_id' => $accounts['4100']->id,
+                    'description' => 'Sales revenue',
+                    'debit' => 0,
+                    'credit' => $subtotal,
+                ];
+            }
+
+            // Sales Discount debit
+            if ($discount > 0) {
+                $lines[] = [
+                    'chart_of_account_id' => $accounts['4300']->id,
+                    'description' => 'Sales discount allowed',
+                    'debit' => $discount,
+                    'credit' => 0,
+                ];
+            }
+
+            // Output Tax credit
+            if ($tax > 0) {
+                $lines[] = [
+                    'chart_of_account_id' => $accounts['2120']->id,
+                    'description' => 'Output tax payable',
+                    'debit' => 0,
+                    'credit' => $tax,
+                ];
+            }
+
+            $oldValues = $invoice->getAttributes();
+
+            // Create and immediately post accounting entry
+            $journalEntry = $journalEntryService->createAndPost(
+                data: [
+                    'branch_id' => $invoice->branch_id,
+                    'fiscal_year_id' => $fiscalYear->id,
+                    'accounting_period_id' => $period->id,
+                    'entry_date' => $invoiceDate->toDateString(),
+                    'reference_number' => $invoice->invoice_number,
+                    'description' => 'Sales invoice posted - ' . $invoice->invoice_number,
+                    'lines' => $lines,
+                ],
+                companyId: $companyId,
+                source: $invoice,
+                actor: $user,
+                metadata: [
+                    'sales_invoice_id' => $invoice->id,
+                    'invoice_number' => $invoice->invoice_number,
+                    'customer_id' => $invoice->customer_id,
+                ]
+            );
+
+            // Update invoice status
+            $invoice->update([
+                'status' => 'posted',
+            ]);
+
+            // Status history
+            $invoice->statusHistories()->create([
+                'old_status' => 'approved',
+                'new_status' => 'posted',
+                'changed_by' => $user->id,
+                'notes' => 'Sales invoice posted. Journal entry: '
+                    . $journalEntry->entry_number,
+            ]);
+
+            // Audit invoice posting
+            $auditService->log(
+                $invoice,
+                'posted',
+                $oldValues,
+                $invoice->getAttributes(),
+                'Sales invoice posted and accounting journal entry created.',
+                [
+                    'journal_entry_id' => $journalEntry->id,
+                    'journal_entry_number' => $journalEntry->entry_number,
+                ],
+                null,
+                $companyId,
+                $invoice->branch_id
+            );
+
+            return $invoice->load([
+                'customer',
+                'branch',
+                'salesOrder',
+                'creator',
+                'approver',
+                'items.product',
+                'items.unit',
+                'deliveries',
+                'statusHistories.changedBy',
+            ]);
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Sales invoice posted successfully.',
+            'data' => $invoice,
+        ]);
+    }
 }
