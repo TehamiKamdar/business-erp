@@ -449,6 +449,10 @@ class PermissionSeeder extends Seeder
             ]);
         }
 
+        $add('Financial Management', 'cash_bank_accounts', [
+            'opening_balance',
+        ]);
+
         $add('Financial Management', 'accounts_receivable', [
             'view',
             'export',

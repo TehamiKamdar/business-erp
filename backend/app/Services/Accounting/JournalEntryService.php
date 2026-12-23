@@ -33,6 +33,13 @@ class JournalEntryService
             $companyId,
             $actor
         ) {
+            $data['entry_number'] = $data['entry_number']
+                ?? $this->generateEntryNumber(
+                    $companyId,
+                    $data['entry_date'],
+                    $data['fiscal_year_id']
+                );
+
             return $this->createEntry(
                 data: $data,
                 companyId: $companyId,

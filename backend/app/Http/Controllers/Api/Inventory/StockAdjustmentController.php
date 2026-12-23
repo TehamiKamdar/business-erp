@@ -15,24 +15,28 @@ use Illuminate\Support\Str;
 
 class StockAdjustmentController extends Controller
 {
-    private function companyId()
+    private function activeBranch(Request $request)
     {
-        return auth()->user()->branches()->value('company_id');
+        $branch = $request->attributes->get('currentBranch');
+
+        if (!$branch) {
+            abort(500, 'Active branch context is missing.');
+        }
+
+        return $branch;
     }
 
     public function index(Request $request)
     {
+        $branch = $this->activeBranch($request);
+
         $query = StockAdjustment::with([
             'warehouse',
             'creator',
             'approver',
         ])
-            ->whereHas('warehouse.branch', function ($q) {
-                $q->where('company_id', $this->companyId())
-                    ->whereIn(
-                        'branches.id',
-                        auth()->user()->branches()->select('branches.id')
-                    );
+            ->whereHas('warehouse', function ($q) use ($branch) {
+                $q->where('branch_id', $branch->id);
             })
             ->withCount('items');
 
@@ -61,6 +65,9 @@ class StockAdjustmentController extends Controller
 
     public function store(Request $request)
     {
+        $branch = $this->activeBranch($request);
+        $companyId = $branch->company_id;
+
         $validated = $request->validate([
             'warehouse_id' => ['required', 'uuid'],
             'adjustment_number' => ['required', 'string', 'max:255'],
@@ -73,15 +80,9 @@ class StockAdjustmentController extends Controller
             'items.*.notes' => ['nullable', 'string'],
         ]);
 
-        return DB::transaction(function () use ($validated) {
+        return DB::transaction(function () use ($validated, $branch, $companyId) {
 
-            $warehouse = Warehouse::whereHas('branch', function ($query) {
-                $query->where('company_id', $this->companyId());
-            })
-                ->whereIn(
-                    'branch_id',
-                    auth()->user()->branches()->select('branches.id')
-                )
+            $warehouse = Warehouse::where('branch_id', $branch->id)
                 ->lockForUpdate()
                 ->findOrFail($validated['warehouse_id']);
 
@@ -104,7 +105,7 @@ class StockAdjustmentController extends Controller
 
             foreach ($validated['items'] as $item) {
 
-                $product = Product::where('company_id', $this->companyId())
+                $product = Product::where('company_id', $companyId)
                     ->where('status', 'active')
                     ->findOrFail($item['product_id']);
 
@@ -148,8 +149,10 @@ class StockAdjustmentController extends Controller
         });
     }
 
-    public function show($id)
+    public function show(Request $request, $id)
     {
+        $branch = $this->activeBranch($request);
+
         $adjustment = StockAdjustment::with([
             'warehouse',
             'creator',
@@ -157,12 +160,8 @@ class StockAdjustmentController extends Controller
             'items.product',
             'items.unit',
         ])
-            ->whereHas('warehouse.branch', function ($query) {
-                $query->where('company_id', $this->companyId())
-                    ->whereIn(
-                        'branches.id',
-                        auth()->user()->branches()->select('branches.id')
-                    );
+            ->whereHas('warehouse', function ($query) use ($branch) {
+                $query->where('branch_id', $branch->id);
             })
             ->findOrFail($id);
 
@@ -173,6 +172,8 @@ class StockAdjustmentController extends Controller
 
     public function update(Request $request, $id)
     {
+        $branch = $this->activeBranch($request);
+        
         $validated = $request->validate([
             'adjustment_number' => ['sometimes', 'required', 'string', 'max:255'],
             'reason' => ['sometimes', 'nullable', 'string', 'max:255'],
@@ -184,16 +185,12 @@ class StockAdjustmentController extends Controller
             'items.*.notes' => ['sometimes', 'nullable', 'string'],
         ]);
 
-        return DB::transaction(function () use ($validated, $id) {
+        return DB::transaction(function () use ($validated, $id, $branch) {
 
             $adjustment = StockAdjustment::whereHas(
-                'warehouse.branch',
-                function ($query) {
-                    $query->where('company_id', $this->companyId())
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()->select('branches.id')
-                        );
+                'warehouse',
+                function ($query) use ($branch) {
+                    $query->where('branch_id', $branch->id);
                 }
             )
                 ->lockForUpdate()
@@ -207,8 +204,8 @@ class StockAdjustmentController extends Controller
 
             $audit = app(AuditService::class);
 
-            $companyId = $this->companyId();
-            $branchId = $warehouse->branch_id;
+            $companyId = $branch->company_id;
+            $branchId = $branch->id;
 
             // Update adjustment header
 
@@ -387,18 +384,16 @@ class StockAdjustmentController extends Controller
         });
     }
 
-    public function approve($id)
+    public function approve(Request $request, $id)
     {
-        return DB::transaction(function () use ($id) {
+        $branch = $this->activeBranch($request);
+
+        return DB::transaction(function () use ($id, $branch) {
 
             $adjustment = StockAdjustment::whereHas(
-                'warehouse.branch',
-                function ($query) {
-                    $query->where('company_id', $this->companyId())
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()->select('branches.id')
-                        );
+                'warehouse',
+                function ($query) use ($branch) {
+                    $query->where('branch_id', $branch->id);
                 }
             )
                 ->lockForUpdate()
@@ -432,8 +427,8 @@ class StockAdjustmentController extends Controller
                 'Stock adjustment approved.',
                 [],
                 auth()->user(),
-                $this->companyId(),
-                $adjustment->warehouse->branch_id
+                $branch->company_id,
+                $branch->id
             );
 
             return response()->json([
@@ -449,18 +444,16 @@ class StockAdjustmentController extends Controller
         });
     }
 
-    public function post($id)
+    public function post(Request $request, $id)
     {
-        return DB::transaction(function () use ($id) {
+        $branch = $this->activeBranch($request);
+
+        return DB::transaction(function () use ($id, $branch) {
 
             $adjustment = StockAdjustment::whereHas(
-                'warehouse.branch',
-                function ($query) {
-                    $query->where('company_id', $this->companyId())
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()->select('branches.id')
-                        );
+                'warehouse',
+                function ($query) use ($branch) {
+                    $query->where('branch_id', $branch->id);
                 }
             )
                 ->lockForUpdate()
@@ -480,8 +473,8 @@ class StockAdjustmentController extends Controller
                 abort(422, 'Cannot post an adjustment without items.');
             }
 
-            $companyId = $this->companyId();
-            $branchId = $adjustment->warehouse->branch_id;
+            $companyId = $branch->company_id;
+            $branchId = $branch->id;
 
             foreach ($adjustment->items as $item) {
 
@@ -705,18 +698,16 @@ class StockAdjustmentController extends Controller
         });
     }
 
-    public function cancel($id)
+    public function cancel(Request $request, $id)
     {
-        return DB::transaction(function () use ($id) {
+        $branch = $this->activeBranch($request);
+
+        return DB::transaction(function () use ($id, $branch) {
 
             $adjustment = StockAdjustment::whereHas(
-                'warehouse.branch',
-                function ($query) {
-                    $query->where('company_id', $this->companyId())
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()->select('branches.id')
-                        );
+                'warehouse',
+                function ($query) use ($branch) {
+                    $query->where('branch_id', $branch->id);
                 }
             )
                 ->lockForUpdate()
@@ -743,8 +734,8 @@ class StockAdjustmentController extends Controller
                 'Stock adjustment cancelled.',
                 [],
                 auth()->user(),
-                $this->companyId(),
-                $adjustment->warehouse->branch_id
+                $branch->company_id,
+                $branch->id
             );
 
             return response()->json([

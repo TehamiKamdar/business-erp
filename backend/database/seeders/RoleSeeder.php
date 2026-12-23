@@ -29,6 +29,7 @@ class RoleSeeder extends Seeder
                 'module_actions' => [
                     'Accounting' => ['view', 'create', 'edit', 'submit', 'export', 'print'],
                     'Financial Management' => ['view', 'create', 'edit', 'submit', 'export', 'print'],
+                    'Warehouse Management' => ['view'],
                 ],
                 'report_prefixes' => [
                     'financial_reports',
@@ -50,7 +51,7 @@ class RoleSeeder extends Seeder
                     ],
                     'Financial Management' => [
                         'view', 'create', 'edit', 'submit',
-                        'approve', 'reject', 'cancel', 'export', 'print',
+                        'approve', 'reject', 'cancel', 'export', 'print', 'opening_balance',
                     ],
                 ],
                 'report_prefixes' => [
@@ -79,6 +80,7 @@ class RoleSeeder extends Seeder
                         'approve', 'reject', 'cancel',
                         'export', 'print', 'apply_discount',
                     ],
+                    'Warehouse Management' => ['view'],
                 ],
                 'report_prefixes' => [
                     'sales_reports',
@@ -108,6 +110,7 @@ class RoleSeeder extends Seeder
                         'post', 'approve', 'reject', 'cancel',
                         'receive', 'export', 'print',
                     ],
+                    'Warehouse Management' => ['view'],
                 ],
                 'report_prefixes' => [
                     'purchasing_reports',
@@ -142,6 +145,9 @@ class RoleSeeder extends Seeder
                         'activate', 'archive', 'restore',
                         'export', 'print',
                     ],
+                    "Warehouse Management" => [
+                        'view', 'create', 'edit', 'deactivate',
+                    ],
                 ],
                 'report_prefixes' => [
                     'inventory_reports',
@@ -158,6 +164,7 @@ class RoleSeeder extends Seeder
                         'receive', 'cancel', 'manage',
                     ],
                     'Product Catalog' => ['view'],
+                    'Warehouse Management' => ['view'],
                 ],
             ],
 

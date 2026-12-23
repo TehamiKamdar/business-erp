@@ -169,7 +169,7 @@ class JournalEntryController extends Controller
             ],
 
             'entry_number' => [
-                'required',
+                'sometimes',
                 'string',
                 'max:255',
                 Rule::unique('journal_entries', 'entry_number')

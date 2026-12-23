@@ -18,21 +18,23 @@ use Illuminate\Support\Str;
 
 class StockTransferController extends Controller
 {
-    private function companyId()
+    private function currentBranch(Request $request)
     {
-        return auth()->user()->branches()->value('company_id');
+        return $request->attributes->get('currentBranch')
+            ?? abort(403, 'Active branch context is missing.');
     }
 
-    private function accessibleBranch($branchId)
+    private function companyId(Request $request)
     {
-        return auth()->user()->branches()
-            ->where('branches.id', $branchId)
-            ->where('branches.company_id', $this->companyId())
-            ->exists();
+        return $this->currentBranch($request)->company_id;
     }
 
     public function index(Request $request)
     {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+        $branchId = $branch->id;
+
         $query = StockTransfer::with([
             'sourceWarehouse',
             'destinationWarehouse',
@@ -42,22 +44,23 @@ class StockTransferController extends Controller
             'items.product',
             'items.unit',
         ])
-            ->whereHas('sourceWarehouse.branch', function ($q) {
-                $q->where('company_id', $this->companyId())
-                    ->whereIn(
-                        'branches.id',
-                        auth()->user()->branches()->select('branches.id')
-                    );
-            })
-            ->whereHas('destinationWarehouse.branch', function ($q) {
-                $q->where('company_id', $this->companyId())
-                    ->whereIn(
-                        'branches.id',
-                        auth()->user()->branches()->select('branches.id')
-                    );
+            ->where(function ($q) use ($branchId, $companyId) {
+                $q->whereHas('sourceWarehouse', function ($warehouseQuery) use ($branchId, $companyId) {
+                    $warehouseQuery->where('status', 'active')
+                        ->whereHas('branch', function ($branchQuery) use ($branchId, $companyId) {
+                            $branchQuery->where('id', $branchId)
+                                ->where('company_id', $companyId);
+                        });
+                })
+                ->orWhereHas('destinationWarehouse', function ($warehouseQuery) use ($branchId, $companyId) {
+                    $warehouseQuery->where('status', 'active')
+                        ->whereHas('branch', function ($branchQuery) use ($branchId, $companyId) {
+                            $branchQuery->where('id', $branchId)
+                                ->where('company_id', $companyId);
+                        });
+                });
             });
 
-        // Warehouse filter
         if ($request->filled('warehouse_id')) {
             $query->where(function ($q) use ($request) {
                 $q->where('source_warehouse_id', $request->warehouse_id)
@@ -65,22 +68,18 @@ class StockTransferController extends Controller
             });
         }
 
-        // Source warehouse filter
         if ($request->filled('source_warehouse_id')) {
             $query->where('source_warehouse_id', $request->source_warehouse_id);
         }
 
-        // Destination warehouse filter
         if ($request->filled('destination_warehouse_id')) {
             $query->where('destination_warehouse_id', $request->destination_warehouse_id);
         }
 
-        // Status filter
         if ($request->filled('status')) {
             $query->where('status', $request->status);
         }
 
-        // Transfer number search
         if ($request->filled('search')) {
             $query->where(
                 'transfer_number',
@@ -102,6 +101,10 @@ class StockTransferController extends Controller
 
     public function store(Request $request)
     {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+        $branchId = $branch->id;
+
         $validated = $request->validate([
             'source_warehouse_id' => ['required', 'uuid'],
             'destination_warehouse_id' => ['required', 'uuid', 'different:source_warehouse_id'],
@@ -115,44 +118,29 @@ class StockTransferController extends Controller
             'items.*.notes' => ['nullable', 'string'],
         ]);
 
-        return DB::transaction(function () use ($validated) {
+        return DB::transaction(function () use ($validated, $companyId, $branchId) {
 
             /*
             |--------------------------------------------------------------------------
-            | Validate Source Warehouse
+            | Validate Source Warehouse - Active Branch Only
             |--------------------------------------------------------------------------
             */
 
-            $sourceWarehouse = Warehouse::whereHas(
-                'branch',
-                function ($query) {
-                    $query->where('company_id', $this->companyId())
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()->select('branches.id')
-                        );
-                }
-            )
+            $sourceWarehouse = Warehouse::where('branch_id', $branchId)
                 ->where('status', 'active')
                 ->findOrFail($validated['source_warehouse_id']);
 
             /*
             |--------------------------------------------------------------------------
-            | Validate Destination Warehouse
+            | Validate Destination Warehouse - Any Active Company Branch
             |--------------------------------------------------------------------------
             */
 
-            $destinationWarehouse = Warehouse::whereHas(
-                'branch',
-                function ($query) {
-                    $query->where('company_id', $this->companyId())
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()->select('branches.id')
-                        );
-                }
-            )
-                ->where('status', 'active')
+            $destinationWarehouse = Warehouse::where('status', 'active')
+                ->whereHas('branch', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId)
+                        ->where('status', 'active');
+                })
                 ->findOrFail($validated['destination_warehouse_id']);
 
             if ($sourceWarehouse->id === $destinationWarehouse->id) {
@@ -197,7 +185,7 @@ class StockTransferController extends Controller
 
             foreach ($validated['items'] as $item) {
 
-                $product = Product::where('company_id', $this->companyId())
+                $product = Product::where('company_id', $companyId)
                     ->where('status', 'active')
                     ->findOrFail($item['product_id']);
 
@@ -236,12 +224,6 @@ class StockTransferController extends Controller
                     'notes' => $item['notes'] ?? null,
                 ]);
 
-                /*
-                |--------------------------------------------------------------------------
-                | Audit Transfer Item
-                |--------------------------------------------------------------------------
-                */
-
                 app(AuditService::class)->log(
                     $transferItem,
                     'created',
@@ -252,7 +234,7 @@ class StockTransferController extends Controller
                         'transfer_id' => $transfer->id,
                     ],
                     auth()->user(),
-                    $this->companyId(),
+                    $companyId,
                     $sourceWarehouse->branch_id
                 );
             }
@@ -275,7 +257,7 @@ class StockTransferController extends Controller
                     'items_count' => count($validated['items']),
                 ],
                 auth()->user(),
-                $this->companyId(),
+                $companyId,
                 $sourceWarehouse->branch_id
             );
 
@@ -292,37 +274,31 @@ class StockTransferController extends Controller
         });
     }
 
-    public function dispatch(string $id, AuditService $auditService)
+    public function dispatch(string $id, Request $request, AuditService $auditService)
     {
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+        $branchId = $branch->id;
 
         $transfer = DB::transaction(function () use (
             $id,
             $companyId,
+            $branchId,
             $auditService
         ) {
 
             $transfer = StockTransfer::whereKey($id)
-                ->whereHas('sourceWarehouse', function ($query) use ($companyId) {
+                ->whereHas('sourceWarehouse', function ($query) use ($branchId, $companyId) {
                     $query->where('status', 'active')
+                        ->where('branch_id', $branchId)
                         ->whereHas('branch', function ($branchQuery) use ($companyId) {
-                            $branchQuery
-                                ->where('company_id', $companyId)
-                                ->whereIn(
-                                    'branches.id',
-                                    auth()->user()->branches()->select('branches.id')
-                                );
+                            $branchQuery->where('company_id', $companyId);
                         });
                 })
                 ->whereHas('destinationWarehouse', function ($query) use ($companyId) {
                     $query->where('status', 'active')
                         ->whereHas('branch', function ($branchQuery) use ($companyId) {
-                            $branchQuery
-                                ->where('company_id', $companyId)
-                                ->whereIn(
-                                    'branches.id',
-                                    auth()->user()->branches()->select('branches.id')
-                                );
+                            $branchQuery->where('company_id', $companyId);
                         });
                 })
                 ->lockForUpdate()
@@ -343,7 +319,6 @@ class StockTransferController extends Controller
             }
 
             $sourceWarehouse = $transfer->sourceWarehouse()->firstOrFail();
-
             $sourceBranchId = $sourceWarehouse->branch_id;
 
             foreach ($items as $item) {
@@ -359,12 +334,6 @@ class StockTransferController extends Controller
                     ]);
                 }
 
-                /*
-                |--------------------------------------------------------------------------
-                | Create Stock Balance If Missing
-                |--------------------------------------------------------------------------
-                */
-
                 DB::table('stock_balances')->insertOrIgnore([
                     'id' => (string) Str::uuid7(),
                     'warehouse_id' => $transfer->source_warehouse_id,
@@ -375,12 +344,6 @@ class StockTransferController extends Controller
                     'updated_at' => now(),
                 ]);
 
-                /*
-                |--------------------------------------------------------------------------
-                | Lock Stock Balance
-                |--------------------------------------------------------------------------
-                */
-
                 $balance = StockBalance::where(
                     'warehouse_id',
                     $transfer->source_warehouse_id
@@ -389,26 +352,11 @@ class StockTransferController extends Controller
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                $onHand = round(
-                    (float) $balance->on_hand_quantity,
-                    8
-                );
-
-                $reserved = round(
-                    (float) $balance->reserved_quantity,
-                    8
-                );
-
+                $onHand = round((float) $balance->on_hand_quantity, 8);
+                $reserved = round((float) $balance->reserved_quantity, 8);
                 $available = round($onHand - $reserved, 8);
 
-                /*
-                |--------------------------------------------------------------------------
-                | Check Available Stock
-                |--------------------------------------------------------------------------
-                */
-
                 if ($available < $requiredQuantity) {
-
                     throw \Illuminate\Validation\ValidationException::withMessages([
                         'stock' => [
                             "Insufficient stock for product {$item->product_id}. "
@@ -417,16 +365,7 @@ class StockTransferController extends Controller
                     ]);
                 }
 
-                /*
-                |--------------------------------------------------------------------------
-                | Deduct Stock
-                |--------------------------------------------------------------------------
-                */
-
-                $newBalance = round(
-                    $onHand - $requiredQuantity,
-                    8
-                );
+                $newBalance = round($onHand - $requiredQuantity, 8);
 
                 $balance->update([
                     'on_hand_quantity' => $newBalance,
@@ -442,50 +381,26 @@ class StockTransferController extends Controller
                     'reserved_quantity' => $reserved,
                 ];
 
-                /*
-                |--------------------------------------------------------------------------
-                | Create Stock Movement
-                |--------------------------------------------------------------------------
-                */
-
                 $movement = StockMovement::create([
                     'warehouse_id' => $transfer->source_warehouse_id,
                     'product_id' => $item->product_id,
                     'unit_id' => $item->unit_id,
-
                     'movement_type' => 'transfer',
                     'direction' => 'out',
-
                     'quantity' => $item->requested_quantity,
                     'conversion_factor' => $item->conversion_factor,
                     'base_quantity' => $requiredQuantity,
-
                     'balance_after' => $newBalance,
-
                     'reference_type' => $transfer->getMorphClass(),
                     'reference_id' => $transfer->id,
-
                     'notes' => $item->notes,
-
                     'created_by' => auth()->id(),
                     'created_at' => now(),
                 ]);
 
-                /*
-                |--------------------------------------------------------------------------
-                | Update Transfer Item
-                |--------------------------------------------------------------------------
-                */
-
                 $item->update([
                     'dispatched_quantity' => $item->requested_quantity,
                 ]);
-
-                /*
-                |--------------------------------------------------------------------------
-                | Audit Logs
-                |--------------------------------------------------------------------------
-                */
 
                 $auditService->log(
                     $balance,
@@ -523,12 +438,6 @@ class StockTransferController extends Controller
                     $sourceBranchId
                 );
             }
-
-            /*
-            |--------------------------------------------------------------------------
-            | Update Transfer Status
-            |--------------------------------------------------------------------------
-            */
 
             $oldTransferValues = [
                 'status' => $transfer->status,
@@ -596,42 +505,36 @@ class StockTransferController extends Controller
             ],
         ]);
 
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+        $branchId = $branch->id;
 
         $receipt = DB::transaction(function () use (
             $id,
             $validated,
             $companyId,
+            $branchId,
             $auditService
         ) {
 
             /*
             |--------------------------------------------------------------------------
-            | Find And Lock Transfer
+            | Find And Lock Transfer - Active Destination Branch
             |--------------------------------------------------------------------------
             */
 
             $transfer = StockTransfer::whereKey($id)
+                ->whereHas('destinationWarehouse', function ($query) use ($branchId, $companyId) {
+                    $query->where('status', 'active')
+                        ->where('branch_id', $branchId)
+                        ->whereHas('branch', function ($branchQuery) use ($companyId) {
+                            $branchQuery->where('company_id', $companyId);
+                        });
+                })
                 ->whereHas('sourceWarehouse', function ($query) use ($companyId) {
                     $query->where('status', 'active')
                         ->whereHas('branch', function ($branchQuery) use ($companyId) {
-                            $branchQuery
-                                ->where('company_id', $companyId)
-                                ->whereIn(
-                                    'branches.id',
-                                    auth()->user()->branches()->select('branches.id')
-                                );
-                        });
-                })
-                ->whereHas('destinationWarehouse', function ($query) use ($companyId) {
-                    $query->where('status', 'active')
-                        ->whereHas('branch', function ($branchQuery) use ($companyId) {
-                            $branchQuery
-                                ->where('company_id', $companyId)
-                                ->whereIn(
-                                    'branches.id',
-                                    auth()->user()->branches()->select('branches.id')
-                                );
+                            $branchQuery->where('company_id', $companyId);
                         });
                 })
                 ->lockForUpdate()
@@ -738,12 +641,6 @@ class StockTransferController extends Controller
                     8
                 );
 
-                /*
-                |--------------------------------------------------------------------------
-                | Validate Remaining Quantity
-                |--------------------------------------------------------------------------
-                */
-
                 if ($receivedQuantity > $remainingQuantity) {
                     throw \Illuminate\Validation\ValidationException::withMessages([
                         'items' => [
@@ -786,12 +683,6 @@ class StockTransferController extends Controller
                     'updated_at' => now(),
                 ]);
 
-                /*
-                |--------------------------------------------------------------------------
-                | Lock Destination Stock Balance
-                |--------------------------------------------------------------------------
-                */
-
                 $balance = StockBalance::where(
                     'warehouse_id',
                     $transfer->destination_warehouse_id
@@ -800,26 +691,13 @@ class StockTransferController extends Controller
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                $oldOnHand = round(
-                    (float) $balance->on_hand_quantity,
-                    8
-                );
-
-                $reserved = round(
-                    (float) $balance->reserved_quantity,
-                    8
-                );
+                $oldOnHand = round((float) $balance->on_hand_quantity, 8);
+                $reserved = round((float) $balance->reserved_quantity, 8);
 
                 $newOnHand = round(
                     $oldOnHand + $baseQuantity,
                     8
                 );
-
-                /*
-                |--------------------------------------------------------------------------
-                | Update Destination Stock
-                |--------------------------------------------------------------------------
-                */
 
                 $balance->update([
                     'on_hand_quantity' => $newOnHand,
@@ -867,21 +745,15 @@ class StockTransferController extends Controller
                     'warehouse_id' => $transfer->destination_warehouse_id,
                     'product_id' => $transferItem->product_id,
                     'unit_id' => $transferItem->unit_id,
-
                     'movement_type' => 'transfer',
                     'direction' => 'in',
-
                     'quantity' => $receivedQuantity,
                     'conversion_factor' => $conversionFactor,
                     'base_quantity' => $baseQuantity,
-
                     'balance_after' => $newOnHand,
-
                     'reference_type' => $receipt->getMorphClass(),
                     'reference_id' => $receipt->id,
-
                     'notes' => $inputItem['notes'] ?? $validated['notes'] ?? null,
-
                     'created_by' => auth()->id(),
                     'created_at' => now(),
                 ]);
@@ -1000,12 +872,6 @@ class StockTransferController extends Controller
                 'received_at' => $allReceived ? now() : $transfer->received_at,
             ]);
 
-            /*
-            |--------------------------------------------------------------------------
-            | Audit Transfer Status
-            |--------------------------------------------------------------------------
-            */
-
             $auditService->log(
                 $transfer,
                 'received',
@@ -1047,34 +913,28 @@ class StockTransferController extends Controller
             'reason' => ['required', 'string', 'max:1000'],
         ]);
 
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+        $branchId = $branch->id;
 
         $transfer = DB::transaction(function () use (
             $id,
             $validated,
             $companyId,
+            $branchId,
             $auditService
         ) {
 
             $transfer = StockTransfer::whereKey($id)
-                ->whereHas('sourceWarehouse', function ($query) use ($companyId) {
-                    $query->whereHas('branch', function ($branchQuery) use ($companyId) {
-                        $branchQuery
-                            ->where('company_id', $companyId)
-                            ->whereIn(
-                                'branches.id',
-                                auth()->user()->branches()->select('branches.id')
-                            );
-                    });
+                ->whereHas('sourceWarehouse', function ($query) use ($branchId, $companyId) {
+                    $query->where('branch_id', $branchId)
+                        ->whereHas('branch', function ($branchQuery) use ($companyId) {
+                            $branchQuery->where('company_id', $companyId);
+                        });
                 })
                 ->whereHas('destinationWarehouse', function ($query) use ($companyId) {
                     $query->whereHas('branch', function ($branchQuery) use ($companyId) {
-                        $branchQuery
-                            ->where('company_id', $companyId)
-                            ->whereIn(
-                                'branches.id',
-                                auth()->user()->branches()->select('branches.id')
-                            );
+                        $branchQuery->where('company_id', $companyId);
                     });
                 })
                 ->lockForUpdate()
@@ -1112,7 +972,7 @@ class StockTransferController extends Controller
                 [],
                 null,
                 $companyId,
-                $transfer->sourceWarehouse->branch_id
+                $branchId
             );
 
             return $transfer;
@@ -1129,55 +989,55 @@ class StockTransferController extends Controller
         ]);
     }
 
-    public function show(string $id)
+    public function show(string $id, Request $request)
     {
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+        $branchId = $branch->id;
 
         $transfer = StockTransfer::whereKey($id)
+            ->where(function ($q) use ($branchId, $companyId) {
 
+                $q->whereHas('sourceWarehouse', function ($query) use ($branchId, $companyId) {
+                    $query->where('branch_id', $branchId)
+                        ->whereHas('branch', function ($branchQuery) use ($companyId) {
+                            $branchQuery->where('company_id', $companyId);
+                        });
+                })
+
+                ->orWhereHas('destinationWarehouse', function ($query) use ($branchId, $companyId) {
+                    $query->where('branch_id', $branchId)
+                        ->whereHas('branch', function ($branchQuery) use ($companyId) {
+                            $branchQuery->where('company_id', $companyId);
+                        });
+                });
+            })
             ->whereHas('sourceWarehouse', function ($query) use ($companyId) {
                 $query->whereHas('branch', function ($branchQuery) use ($companyId) {
-                    $branchQuery
-                        ->where('company_id', $companyId)
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()->select('branches.id')
-                        );
+                    $branchQuery->where('company_id', $companyId);
                 });
             })
-
             ->whereHas('destinationWarehouse', function ($query) use ($companyId) {
                 $query->whereHas('branch', function ($branchQuery) use ($companyId) {
-                    $branchQuery
-                        ->where('company_id', $companyId)
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()->select('branches.id')
-                        );
+                    $branchQuery->where('company_id', $companyId);
                 });
             })
-
             ->with([
                 'sourceWarehouse',
                 'destinationWarehouse',
-
                 'creator',
                 'dispatcher',
                 'receiver',
-
                 'items.product',
                 'items.unit',
-
                 'receipts' => function ($query) {
                     $query->orderBy('received_at');
                 },
-
                 'receipts.receiver',
                 'receipts.items.product',
                 'receipts.items.unit',
                 'receipts.items.stockTransferItem',
             ])
-
             ->firstOrFail();
 
         return response()->json([

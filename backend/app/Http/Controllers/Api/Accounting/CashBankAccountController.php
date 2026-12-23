@@ -56,8 +56,6 @@ class CashBankAccountController extends Controller
             ],
             'bank_amount' => ['required', 'numeric', 'min:0'],
             'opening_date' => ['required', 'date'],
-            'fiscal_year_id' => ['required', 'uuid'],
-            'accounting_period_id' => ['required', 'uuid'],
         ]);
 
         $cashAmount = round((float) $validated['cash_amount'], 2);
@@ -160,7 +158,6 @@ class CashBankAccountController extends Controller
 
             $fiscalYear = FiscalYear::where('company_id', $companyId)
                 ->where('status', 'open')
-                ->where('id', $validated['fiscal_year_id'])
                 ->whereDate('start_date', '<=', $openingDate)
                 ->whereDate('end_date', '>=', $openingDate)
                 ->lockForUpdate()
@@ -178,7 +175,6 @@ class CashBankAccountController extends Controller
                 'fiscal_year_id',
                 $fiscalYear->id
             )
-                ->where('id', $validated['accounting_period_id'])
                 ->where('status', 'open')
                 ->whereDate('start_date', '<=', $openingDate)
                 ->whereDate('end_date', '>=', $openingDate)
@@ -231,7 +227,7 @@ class CashBankAccountController extends Controller
 
             abort_unless(
                 $capitalGL->account_type === 'equity' &&
-                $capitalGL->account_sub_type === 'capital' &&
+                $capitalGL->account_subtype === 'capital' &&
                 $capitalGL->normal_balance === 'credit' &&
                 !$capitalGL->is_control_account,
                 422,

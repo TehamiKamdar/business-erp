@@ -24,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'permission' => \App\Http\Middleware\CheckPermission::class,
+            'active.branch' => \App\Http\Middleware\SetActiveBranch::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

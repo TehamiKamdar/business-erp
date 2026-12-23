@@ -170,7 +170,7 @@ Route::prefix('employees')->group(function () {
     });
 });
 
-Route::prefix('attendance')->group(function () {
+Route::middleware('active.branch')->prefix('attendance')->group(function () {
 
     Route::get('/', [EmployeeAttendanceController::class, 'index'])
         ->middleware('permission:employees.view');

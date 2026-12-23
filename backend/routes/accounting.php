@@ -121,6 +121,9 @@ Route::prefix('cash-bank-accounts')->group(function () {
     Route::post('/', [CashBankAccountController::class, 'store'])
         ->middleware('permission:cash_bank_accounts.create');
 
+    Route::post('/opening-balance', [CashBankAccountController::class, 'openingBalance'])
+        ->middleware('permission:cash_bank_accounts.opening_balance');
+
     Route::get('/{id}', [CashBankAccountController::class, 'show'])
         ->middleware('permission:cash_bank_accounts.view');
 
