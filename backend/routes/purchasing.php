@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\Purchasing\GoodsReceiptController;
 use App\Http\Controllers\Api\Purchasing\PurchaseOrderController;
 use App\Http\Controllers\Api\Purchasing\PurchaseRequestController;
+use App\Http\Controllers\Api\Purchasing\PurchaseReturnController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('active.branch')->group(function() {
@@ -62,7 +63,35 @@ Route::middleware('active.branch')->group(function() {
             ->middleware('permission:purchase_orders.cancel');
 
     });
-    
+
+    Route::prefix('purchase-returns')->name('purchase-returns.')->group(function () {
+
+        Route::get('/', [PurchaseReturnController::class, 'index'])
+            ->middleware('permission:purchase_returns.view');
+
+        Route::post('/', [PurchaseReturnController::class, 'store'])
+            ->middleware('permission:purchase_returns.create');
+
+        Route::get('/{id}', [PurchaseReturnController::class, 'show'])
+            ->middleware('permission:purchase_returns.view');
+
+        Route::put('/{id}', [PurchaseReturnController::class, 'update'])
+            ->middleware('permission:purchase_returns.edit');
+
+        Route::patch('/{id}', [PurchaseReturnController::class, 'update'])
+            ->middleware('permission:purchase_returns.edit');
+
+        Route::post('/{id}/approve', [PurchaseReturnController::class, 'approve'])
+            ->middleware('permission:purchase_returns.approve');
+
+        Route::post('/{id}/post', [PurchaseReturnController::class, 'post'])
+            ->middleware('permission:purchase_returns.post');
+
+        Route::post('/{id}/cancel', [PurchaseReturnController::class, 'cancel'])
+            ->middleware('permission:purchase_returns.cancel');
+
+    });
+
     Route::prefix('goods-receipts')->name('goods-receipts.')->group(function () {
     
         Route::get('/', [GoodsReceiptController::class, 'index'])

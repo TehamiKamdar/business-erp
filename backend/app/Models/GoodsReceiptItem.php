@@ -2,8 +2,9 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class GoodsReceiptItem extends Model
 {
@@ -56,5 +57,10 @@ class GoodsReceiptItem extends Model
     public function supplierInvoiceItems()
     {
         return $this->hasMany(SupplierInvoiceItem::class);
+    }
+
+    public function purchaseReturnItems(): HasMany
+    {
+        return $this->hasMany(PurchaseReturnItem::class);
     }
 }
