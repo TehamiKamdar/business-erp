@@ -11,6 +11,7 @@ class SalesReturn extends Model
 
     protected $fillable = [
         'customer_id',
+        'branch_id',
         'warehouse_id',
         'sales_invoice_id',
         'return_number',
@@ -20,6 +21,9 @@ class SalesReturn extends Model
         'total_amount',
         'notes',
         'created_by',
+        'approved_by',
+        'approved_at',
+        'posted_at',
     ];
 
     protected function casts(): array
@@ -27,12 +31,19 @@ class SalesReturn extends Model
         return [
             'return_date' => 'date',
             'total_amount' => 'decimal:2',
+            'approved_at' => 'datetime',
+            'posted_at' => 'datetime',
         ];
     }
 
     public function customer()
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function branch()
+    {
+        return $this->belongsTo(Branch::class);
     }
 
     public function warehouse()
@@ -53,5 +64,10 @@ class SalesReturn extends Model
     public function creator()
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function approver()
+    {
+        return $this->belongsTo(User::class, 'approved_by');
     }
 }
