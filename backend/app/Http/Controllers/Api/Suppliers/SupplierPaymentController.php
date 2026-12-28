@@ -13,29 +13,16 @@ use Illuminate\Support\Facades\DB;
 
 class SupplierPaymentController extends Controller
 {
-    private function companyId(): string
+    private function currentBranch(Request $request)
     {
-        $companyIds = auth()->user()
-            ->branches()
-            ->pluck('company_id')
-            ->unique()
-            ->values();
-
-        abort_if($companyIds->count() !== 1, 403, 'Company context not found.');
-
-        return $companyIds->first();
-    }
-
-    private function branchIds()
-    {
-        return auth()->user()
-            ->branches()
-            ->pluck('branches.id');
+        return $request->attributes->get('currentBranch')
+            ?? abort(403, 'Active branch context is missing.');
     }
 
     public function index(Request $request)
     {
-        $branchIds = $this->branchIds();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $query = SupplierPayment::with([
             'supplier',
@@ -44,17 +31,10 @@ class SupplierPaymentController extends Controller
             'paymentMethod',
             'creator',
         ])
-            ->whereIn('branch_id', $branchIds);
-
-        if ($request->filled('branch_id')) {
-            abort_unless(
-                $branchIds->contains($request->branch_id),
-                403,
-                'Unauthorized branch access.'
-            );
-
-            $query->where('branch_id', $request->branch_id);
-        }
+            ->where('branch_id', $branch->id)
+            ->whereHas('supplier', function ($supplierQuery) use ($companyId) {
+                $supplierQuery->where('company_id', $companyId);
+            });
 
         if ($request->filled('supplier_id')) {
             $query->where('supplier_id', $request->supplier_id);
@@ -95,9 +75,10 @@ class SupplierPaymentController extends Controller
         ]);
     }
 
-    public function show(string $id)
+    public function show(Request $request, string $id)
     {
-        $branchIds = $this->branchIds();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $payment = SupplierPayment::with([
             'supplier',
@@ -111,8 +92,12 @@ class SupplierPaymentController extends Controller
             'tradeIns.unit',
             'cashBankTransactions',
         ])
-            ->whereIn('branch_id', $branchIds)
-            ->findOrFail($id);
+            ->where('branch_id', $branch->id)
+            ->whereHas('supplier', function ($supplierQuery) use ($companyId) {
+                $supplierQuery->where('company_id', $companyId);
+            })
+            ->whereKey($id)
+            ->firstOrFail();
 
         return response()->json([
             'success' => true,
@@ -124,7 +109,6 @@ class SupplierPaymentController extends Controller
     {
         $validated = $request->validate([
             'supplier_id' => ['required', 'uuid', 'exists:suppliers,id'],
-            'branch_id' => ['required', 'uuid', 'exists:branches,id'],
             'cash_bank_account_id' => ['nullable', 'uuid', 'exists:cash_bank_accounts,id'],
             'payment_method_id' => ['nullable', 'uuid', 'exists:payment_methods,id'],
             'payment_number' => ['required', 'string', 'max:255'],
@@ -196,13 +180,8 @@ class SupplierPaymentController extends Controller
             ],
         ]);
 
-        $companyId = $this->companyId();
-
-        abort_unless(
-            $this->branchIds()->contains($validated['branch_id']),
-            403,
-            'Unauthorized branch access.'
-        );
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $supplier = Supplier::where('id', $validated['supplier_id'])
             ->where('company_id', $companyId)
@@ -217,7 +196,10 @@ class SupplierPaymentController extends Controller
                 $validated['cash_bank_account_id'] ?? null
             )
                 ->where('company_id', $companyId)
-                ->where('branch_id', $validated['branch_id'])
+                ->where(function ($query) use ($branch) {
+                    $query->whereNull('branch_id')
+                        ->orWhere('branch_id', $branch->id);
+                })
                 ->where('status', 'active')
                 ->first();
 
@@ -239,7 +221,8 @@ class SupplierPaymentController extends Controller
         $payment = DB::transaction(function () use (
             $validated,
             $supplier,
-            $cashAmount
+            $cashAmount,
+            $branch
         ) {
             $allocations = $validated['allocations'] ?? [];
 
@@ -254,7 +237,7 @@ class SupplierPaymentController extends Controller
 
             $payment = SupplierPayment::create([
                 'supplier_id' => $supplier->id,
-                'branch_id' => $validated['branch_id'],
+                'branch_id' => $branch->id,
                 'cash_bank_account_id' => $validated['cash_bank_account_id'] ?? null,
                 'payment_method_id' => $validated['payment_method_id'] ?? null,
                 'payment_number' => $validated['payment_number'],
@@ -275,7 +258,7 @@ class SupplierPaymentController extends Controller
                     $allocation['supplier_invoice_id']
                 )
                     ->where('supplier_id', $supplier->id)
-                    ->whereIn('branch_id', $this->branchIds())
+                    ->where('branch_id', $branch->id)
                     ->lockForUpdate()
                     ->firstOrFail();
 

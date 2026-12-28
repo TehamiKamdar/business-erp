@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\Suppliers\SupplierAddressController;
 use App\Http\Controllers\Api\Suppliers\SupplierController;
 use App\Http\Controllers\Api\Suppliers\SupplierInvoiceController;
+use App\Http\Controllers\Api\Suppliers\SupplierPaymentController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('suppliers')->group(function () {
@@ -83,4 +84,17 @@ Route::prefix('supplier-invoices')->group(function () {
 
     Route::get('/{id}/print', [SupplierInvoiceController::class, 'print'])
         ->middleware('permission:supplier_invoices.print');
+});
+
+Route::middleware('active.branch')
+    ->prefix('supplier-payments')
+    ->group(function () {
+        Route::get('/', [SupplierPaymentController::class, 'index'])
+            ->middleware('permission:supplier_payments.view');
+
+        Route::post('/', [SupplierPaymentController::class, 'store'])
+            ->middleware('permission:supplier_payments.create');
+
+        Route::get('/{id}', [SupplierPaymentController::class, 'show'])
+            ->middleware('permission:supplier_payments.view');
 });
