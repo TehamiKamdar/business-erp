@@ -25,51 +25,50 @@ Route::prefix('customer-prices')->group(function () {
 
 });
 
-Route::prefix('sales-orders')->group(function () {
+Route::middleware('active.branch')->group(function () {
+    
+    Route::prefix('sales-orders')->group(function () {
+        Route::get('/', [SalesOrderController::class, 'index'])
+            ->middleware('permission:sales_orders.view');
 
-    Route::get('/', [SalesOrderController::class, 'index'])
-        ->middleware('permission:sales_orders.view');
+        Route::post('/', [SalesOrderController::class, 'store'])
+            ->middleware('permission:sales_orders.create');
 
-    Route::post('/', [SalesOrderController::class, 'store'])
-        ->middleware('permission:sales_orders.create');
+        Route::get('/{salesOrderId}', [SalesOrderController::class, 'show'])
+            ->middleware('permission:sales_orders.view');
 
-    Route::get('/{salesOrderId}', [SalesOrderController::class, 'show'])
-        ->middleware('permission:sales_orders.view');
+        Route::post('/{salesOrderId}/approve', [SalesOrderController::class, 'approve'])
+            ->middleware('permission:sales_orders.approve');
 
-    Route::post('/{salesOrderId}/approve', [SalesOrderController::class, 'approve'])
-        ->middleware('permission:sales_orders.approve');
+        Route::post('/{salesOrderId}/reject', [SalesOrderController::class, 'reject'])
+            ->middleware('permission:sales_orders.reject');
 
-    Route::post('/{salesOrderId}/reject', [SalesOrderController::class, 'reject'])
-        ->middleware('permission:sales_orders.reject');
+        Route::post('/{salesOrderId}/cancel', [SalesOrderController::class, 'cancel'])
+            ->middleware('permission:sales_orders.cancel');
+    });
 
-    Route::post('/{salesOrderId}/cancel', [SalesOrderController::class, 'cancel'])
-        ->middleware('permission:sales_orders.cancel');
-});
+    Route::prefix('sales-invoices')->group(function () {
+        Route::get('/', [SalesInvoiceController::class, 'index'])
+            ->middleware('permission:sales_invoices.view');
 
-Route::prefix('sales-invoices')->group(function () {
-    Route::get('/', [SalesInvoiceController::class, 'index'])
-        ->middleware('permission:sales_invoices.view');
+        Route::post('/', [SalesInvoiceController::class, 'store'])
+            ->middleware('permission:sales_invoices.create');
 
-    Route::post('/', [SalesInvoiceController::class, 'store'])
-        ->middleware('permission:sales_invoices.create');
+        Route::get('/{id}', [SalesInvoiceController::class, 'show'])
+            ->middleware('permission:sales_invoices.view');
 
-    Route::get('/{id}', [SalesInvoiceController::class, 'show'])
-        ->middleware('permission:sales_invoices.view');
+            // This route to test later
+        Route::put('/{id}', [SalesInvoiceController::class, 'update'])
+            ->middleware('permission:sales_invoices.edit');
 
-        // This route to test later
-    Route::put('/{id}', [SalesInvoiceController::class, 'update'])
-        ->middleware('permission:sales_invoices.edit');
+        Route::post('/{id}/approve', [SalesInvoiceController::class, 'approve'])
+            ->middleware('permission:sales_invoices.approve');
 
-    Route::post('/{id}/approve', [SalesInvoiceController::class, 'approve'])
-        ->middleware('permission:sales_invoices.approve');
+        Route::post('/{id}/cancel', [SalesInvoiceController::class, 'cancel'])
+            ->middleware('permission:sales_invoices.cancel');
+    });
 
-    Route::post('/{id}/cancel', [SalesInvoiceController::class, 'cancel'])
-        ->middleware('permission:sales_invoices.cancel');
-});
-
-Route::middleware('active.branch')
-    ->prefix('customer-payments')
-    ->group(function () {
+    Route::prefix('customer-payments')->group(function () {
         Route::get('/', [CustomerPaymentController::class, 'index'])
             ->middleware('permission:customer_payments.view');
 
@@ -88,3 +87,4 @@ Route::middleware('active.branch')
         Route::post('/{paymentId}/cancel', [CustomerPaymentController::class, 'cancel'])
             ->middleware('permission:customer_payments.cancel');
     });
+});

@@ -18,22 +18,19 @@ use Illuminate\Validation\ValidationException;
 
 class SalesOrderController extends Controller
 {
-    private function companyId()
+    public function __construct(
+        protected AuditService $auditService
+    ) {}
+    private function currentBranch(Request $request)
     {
-        return auth()->user()->branches()->value('company_id');
-    }
-
-    private function accessibleBranch($branchId)
-    {
-        return auth()->user()->branches()
-            ->where('branches.id', $branchId)
-            ->where('branches.company_id', $this->companyId())
-            ->exists();
+        return $request->attributes->get('currentBranch')
+            ?? abort(403, 'Active branch context is missing.');
     }
 
     public function index(Request $request)
     {
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $query = SalesOrder::query()
             ->with([
@@ -45,19 +42,10 @@ class SalesOrderController extends Controller
                 'items.product',
                 'items.unit',
             ])
-            ->whereHas('branch', function ($q) use ($companyId) {
-                $q->where('company_id', $companyId)
-                    ->whereIn(
-                        'branches.id',
-                        auth()->user()->branches()
-                            ->select('branches.id')
-                    );
+            ->where('branch_id', $branch->id)
+            ->whereHas('customer', function ($q) use ($companyId) {
+                $q->where('company_id', $companyId);
             });
-
-        // Branch filter
-        if ($request->filled('branch_id')) {
-            $query->where('branch_id', $request->branch_id);
-        }
 
         // Warehouse filter
         if ($request->filled('warehouse_id')) {
@@ -93,11 +81,13 @@ class SalesOrderController extends Controller
         ]);
     }
 
-    public function store(Request $request, AuditService $auditService)
+    public function store(Request $request)
     {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+
         $validated = $request->validate([
             'customer_id' => ['required', 'uuid', 'exists:customers,id'],
-            'branch_id' => ['required', 'uuid', 'exists:branches,id'],
             'warehouse_id' => ['required', 'uuid', 'exists:warehouses,id'],
 
             'quotation_id' => ['nullable', 'uuid', 'exists:quotations,id'],
@@ -151,22 +141,6 @@ class SalesOrderController extends Controller
             ],
         ]);
 
-        $companyId = $this->companyId();
-
-        // Company validation
-        if (!$companyId) {
-            throw ValidationException::withMessages([
-                'company' => 'No company is associated with this user.',
-            ]);
-        }
-
-        // Branch access validation
-        if (!$this->accessibleBranch($validated['branch_id'])) {
-            throw ValidationException::withMessages([
-                'branch_id' => 'You do not have access to this branch.',
-            ]);
-        }
-
         // Customer company validation
         $customerExists = Customer::query()
             ->where('id', $validated['customer_id'])
@@ -179,21 +153,21 @@ class SalesOrderController extends Controller
             ]);
         }
 
-        // Warehouse branch validation
+        // Warehouse active branch validation
         $warehouseExists = Warehouse::query()
             ->where('id', $validated['warehouse_id'])
-            ->where('branch_id', $validated['branch_id'])
+            ->where('branch_id', $branch->id)
             ->exists();
 
         if (!$warehouseExists) {
             throw ValidationException::withMessages([
-                'warehouse_id' => 'Warehouse does not belong to the selected branch.',
+                'warehouse_id' => 'Warehouse does not belong to the active branch.',
             ]);
         }
 
-        // Order number uniqueness
+        // Order number uniqueness within active branch
         $orderExists = SalesOrder::query()
-            ->where('branch_id', $validated['branch_id'])
+            ->where('branch_id', $branch->id)
             ->where('order_number', $validated['order_number'])
             ->exists();
 
@@ -206,9 +180,8 @@ class SalesOrderController extends Controller
         $order = DB::transaction(function () use (
             $validated,
             $companyId,
-            $auditService
+            $branch
         ) {
-
             $subtotal = 0;
             $totalDiscount = 0;
             $totalTax = 0;
@@ -242,7 +215,7 @@ class SalesOrderController extends Controller
                 }
 
                 $quantity = (float) $item['quantity'];
-                
+
                 /*
                 |--------------------------------------------------------------------------
                 | Customer Specific Price
@@ -363,7 +336,7 @@ class SalesOrderController extends Controller
 
             $salesOrder = SalesOrder::create([
                 'customer_id' => $validated['customer_id'],
-                'branch_id' => $validated['branch_id'],
+                'branch_id' => $branch->id,
                 'warehouse_id' => $validated['warehouse_id'],
                 'quotation_id' => $validated['quotation_id'] ?? null,
 
@@ -396,8 +369,7 @@ class SalesOrderController extends Controller
 
                 $orderItem = $salesOrder->items()->create($item);
 
-                // Audit individual item
-                $auditService->log(
+                $this->auditService->log(
                     auditable: $orderItem,
                     action: 'created',
                     newValues: $orderItem->getAttributes(),
@@ -431,7 +403,7 @@ class SalesOrderController extends Controller
             |--------------------------------------------------------------------------
             */
 
-            $auditService->log(
+            $this->auditService->log(
                 auditable: $salesOrder,
                 action: 'created',
                 newValues: $salesOrder->getAttributes(),
@@ -448,12 +420,6 @@ class SalesOrderController extends Controller
             return $salesOrder;
         });
 
-        /*
-        |--------------------------------------------------------------------------
-        | Return Created Sales Order
-        |--------------------------------------------------------------------------
-        */
-
         return response()->json([
             'success' => true,
             'message' => 'Sales order created successfully.',
@@ -468,9 +434,10 @@ class SalesOrderController extends Controller
         ], 201);
     }
 
-    public function show(string $salesOrderId)
+    public function show(Request $request, string $salesOrderId)
     {
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $salesOrder = SalesOrder::query()
             ->with([
@@ -483,15 +450,11 @@ class SalesOrderController extends Controller
                 'items.unit',
                 'statusHistories.changedBy',
             ])
-            ->whereKey($salesOrderId)
-            ->whereHas('branch', function ($query) use ($companyId) {
-                $query->where('company_id', $companyId)
-                    ->whereIn(
-                        'branches.id',
-                        auth()->user()->branches()
-                            ->select('branches.id')
-                    );
+            ->where('branch_id', $branch->id)
+            ->whereHas('customer', function ($query) use ($companyId) {
+                $query->where('company_id', $companyId);
             })
+            ->whereKey($salesOrderId)
             ->firstOrFail();
 
         return response()->json([
@@ -501,37 +464,26 @@ class SalesOrderController extends Controller
     }
 
     public function approve(
+        Request $request,
         string $salesOrderId,
-        AuditService $auditService,
         StockReservationService $stockReservationService
     ) {
-        $companyId = $this->companyId();
-
-        if (!$companyId) {
-            throw ValidationException::withMessages([
-                'company' => 'No company is associated with this user.',
-            ]);
-        }
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $salesOrder = DB::transaction(function () use (
             $salesOrderId,
+            $branch,
             $companyId,
-            $auditService,
             $stockReservationService
         ) {
 
-            // Lock Sales Order
+            // Lock Sales Order within active branch
             $salesOrder = SalesOrder::query()
+                ->where('branch_id', $branch->id)
                 ->whereKey($salesOrderId)
                 ->lockForUpdate()
                 ->firstOrFail();
-
-            // Branch access validation
-            if (!$this->accessibleBranch($salesOrder->branch_id)) {
-                throw ValidationException::withMessages([
-                    'branch_id' => 'You do not have access to this branch.',
-                ]);
-            }
 
             // Only draft or pending orders can be approved
             if (!in_array($salesOrder->status, ['draft', 'pending'])) {
@@ -549,7 +501,6 @@ class SalesOrderController extends Controller
                 'approved_at' => now(),
             ]);
 
-            // Refresh model before passing to reservation service
             $salesOrder->refresh();
 
             // Reserve stock using existing service
@@ -565,7 +516,7 @@ class SalesOrderController extends Controller
             ]);
 
             // Audit Sales Order approval
-            $auditService->log(
+            $this->auditService->log(
                 auditable: $salesOrder,
                 action: 'approved',
                 oldValues: [
@@ -604,33 +555,24 @@ class SalesOrderController extends Controller
         ]);
     }
     
-    public function reject(
-        Request $request,
-        string $salesOrderId,
-        AuditService $auditService
-    ) {
+    public function reject(Request $request, string $salesOrderId)
+    {
         $validated = $request->validate([
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         return DB::transaction(function () use (
             $salesOrderId,
             $validated,
-            $auditService,
+            $branch,
             $companyId
         ) {
             $salesOrder = SalesOrder::query()
+                ->where('branch_id', $branch->id)
                 ->whereKey($salesOrderId)
-                ->whereHas('branch', function ($query) use ($companyId) {
-                    $query->where('company_id', $companyId)
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()
-                                ->select('branches.id')
-                        );
-                })
                 ->lockForUpdate()
                 ->firstOrFail();
 
@@ -656,7 +598,7 @@ class SalesOrderController extends Controller
                 'notes' => $validated['notes'] ?? null,
             ]);
 
-            $auditService->log(
+            $this->auditService->log(
                 $salesOrder,
                 'rejected',
                 $oldValues,
@@ -678,35 +620,25 @@ class SalesOrderController extends Controller
         });
     }
 
-    public function cancel(
-        Request $request,
-        string $salesOrderId,
-        AuditService $auditService,
-        StockReservationService $stockReservationService
-    ) {
+    public function cancel(Request $request, string $salesOrderId, StockReservationService $stockReservationService) 
+    {
         $validated = $request->validate([
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         return DB::transaction(function () use (
             $salesOrderId,
             $validated,
-            $auditService,
-            $stockReservationService,
-            $companyId
+            $branch,
+            $companyId,
+            $stockReservationService
         ) {
             $salesOrder = SalesOrder::query()
+                ->where('branch_id', $branch->id)
                 ->whereKey($salesOrderId)
-                ->whereHas('branch', function ($query) use ($companyId) {
-                    $query->where('company_id', $companyId)
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()
-                                ->select('branches.id')
-                        );
-                })
                 ->lockForUpdate()
                 ->firstOrFail();
 
@@ -739,7 +671,7 @@ class SalesOrderController extends Controller
                 'notes' => $validated['notes'] ?? null,
             ]);
 
-            $auditService->log(
+            $this->auditService->log(
                 $salesOrder,
                 'cancelled',
                 $oldValues,

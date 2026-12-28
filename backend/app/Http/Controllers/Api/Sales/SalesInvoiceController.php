@@ -19,11 +19,21 @@ use Illuminate\Validation\ValidationException;
 
 class SalesInvoiceController extends Controller
 {
+    public function __construct(
+        protected AuditService $auditService,
+        protected JournalEntryService $journalEntryService
+    ) {}
+
+    private function currentBranch(Request $request)
+    {
+        return $request->attributes->get('currentBranch')
+            ?? abort(403, 'Active branch context is missing.');
+    }
+
     public function index(Request $request)
     {
-        $companyId = auth()->user()
-            ->branches()
-            ->value('company_id');
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $invoices = SalesInvoice::query()
             ->with([
@@ -35,16 +45,9 @@ class SalesInvoiceController extends Controller
                 'items.unit',
                 'deliveries',
             ])
-            ->whereHas('branch', function ($query) use ($companyId) {
-                $query->where('company_id', $companyId)
-                    ->whereIn(
-                        'branches.id',
-                        auth()->user()->branches()
-                            ->select('branches.id')
-                    );
-            })
-            ->when($request->filled('branch_id'), function ($query) use ($request) {
-                $query->where('branch_id', $request->branch_id);
+            ->where('branch_id', $branch->id)
+            ->whereHas('customer', function ($query) use ($companyId) {
+                $query->where('company_id', $companyId);
             })
             ->when($request->filled('customer_id'), function ($query) use ($request) {
                 $query->where('customer_id', $request->customer_id);
@@ -85,7 +88,7 @@ class SalesInvoiceController extends Controller
         ]);
     }
     
-    public function store(Request $request, AuditService $auditService)
+    public function store(Request $request)
     {
         $validated = $request->validate([
             'invoice_number' => ['required', 'string', 'max:255'],
@@ -105,25 +108,21 @@ class SalesInvoiceController extends Controller
             ],
         ]);
 
-        $companyId = auth()->user()
-            ->branches()
-            ->value('company_id');
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $invoice = DB::transaction(function () use (
             $validated,
             $companyId,
-            $auditService
+            $branch
         ) {
 
             // Lock and authorize selected deliveries
             $deliveries = Delivery::query()
                 ->whereIn('id', $validated['deliveries'])
-                ->whereHas('salesOrder.branch', function ($query) use ($companyId) {
-                    $query->where('company_id', $companyId)
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()->select('branches.id')
-                        );
+                ->whereHas('salesOrder.branch', function ($query) use ($branch, $companyId) {
+                    $query->where('branches.id', $branch->id)
+                        ->where('branches.company_id', $companyId);
                 })
                 ->with(['salesOrder'])
                 ->orderBy('id')
@@ -349,7 +348,7 @@ class SalesInvoiceController extends Controller
 
                 $invoiceItem = $invoice->items()->create($itemData);
 
-                $auditService->log(
+                $this->auditService->log(
                     $invoiceItem,
                     'created',
                     null,
@@ -374,7 +373,7 @@ class SalesInvoiceController extends Controller
             ]);
 
             // Audit invoice
-            $auditService->log(
+            $this->auditService->log(
                 $invoice,
                 'created',
                 null,
@@ -407,14 +406,10 @@ class SalesInvoiceController extends Controller
     }
 
 
-    public function show(string $id)
+    public function show(Request $request, string $id)
     {
-        $user = auth()->user();
-
-        $companyId = $user->branches()->value('company_id');
-
-        $branchIds = $user->branches()
-            ->pluck('branches.id');
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $invoice = SalesInvoice::with([
             'customer',
@@ -427,11 +422,11 @@ class SalesInvoiceController extends Controller
             'deliveries',
             'statusHistories.changedBy',
         ])
-            ->whereKey($id)
-            ->whereHas('branch', function ($query) use ($companyId, $branchIds) {
-                $query->where('company_id', $companyId)
-                    ->whereIn('id', $branchIds);
+            ->where('branch_id', $branch->id)
+            ->whereHas('customer', function ($query) use ($companyId) {
+                $query->where('company_id', $companyId);
             })
+            ->whereKey($id)
             ->firstOrFail();
 
         return response()->json([
@@ -440,8 +435,11 @@ class SalesInvoiceController extends Controller
         ]);
     }
 
-    public function update(Request $request, string $id, AuditService $auditService)
+    public function update(Request $request, string $id)
     {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+
         $validated = $request->validate([
             'invoice_number' => ['required', 'string', 'max:255'],
             'invoice_date' => ['required', 'date'],
@@ -465,27 +463,19 @@ class SalesInvoiceController extends Controller
             ],
         ]);
 
-        $user = auth()->user();
-
-        $companyId = $user->branches()->value('company_id');
-
-        $branchIds = $user->branches()
-            ->pluck('branches.id');
-
         $invoice = DB::transaction(function () use (
             $validated,
             $id,
-            $companyId,
-            $branchIds,
-            $auditService
+            $branch,
+            $companyId
         ) {
 
             // Lock invoice
             $invoice = SalesInvoice::query()
                 ->whereKey($id)
-                ->whereHas('branch', function ($query) use ($companyId, $branchIds) {
-                    $query->where('company_id', $companyId)
-                        ->whereIn('branches.id', $branchIds);
+                ->where('branch_id', $branch->id)
+                ->whereHas('customer', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId);
                 })
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -502,9 +492,9 @@ class SalesInvoiceController extends Controller
             // Lock and authorize selected deliveries
             $deliveries = Delivery::query()
                 ->whereIn('id', $validated['deliveries'])
-                ->whereHas('salesOrder.branch', function ($query) use ($companyId, $branchIds) {
-                    $query->where('company_id', $companyId)
-                        ->whereIn('branches.id', $branchIds);
+                ->whereHas('salesOrder.branch', function ($query) use ($branch, $companyId) {
+                    $query->where('branches.id', $branch->id)
+                        ->where('branches.company_id', $companyId);
                 })
                 ->with('salesOrder')
                 ->orderBy('id')
@@ -516,9 +506,6 @@ class SalesInvoiceController extends Controller
                     'deliveries' => 'One or more deliveries are invalid or inaccessible.',
                 ]);
             }
-
-            $firstDelivery = $deliveries->first();
-            $firstOrder = $firstDelivery->salesOrder;
 
             foreach ($deliveries as $delivery) {
 
@@ -561,6 +548,9 @@ class SalesInvoiceController extends Controller
             // Lock selected delivery items
             $deliveryItems = DeliveryItem::query()
                 ->whereIn('id', $deliveryItemIds)
+                ->whereHas('delivery', function ($query) use ($deliveries) {
+                    $query->whereIn('id', $deliveries->pluck('id'));
+                })
                 ->with([
                     'delivery.salesOrder',
                     'salesOrderItem',
@@ -585,7 +575,7 @@ class SalesInvoiceController extends Controller
 
                 if (!$deliveryItem) {
                     throw ValidationException::withMessages([
-                        'items' => 'Selected delivery item was not found.',
+                        'items' => 'Selected delivery item was not found or does not belong to the selected deliveries.',
                     ]);
                 }
 
@@ -714,7 +704,7 @@ class SalesInvoiceController extends Controller
 
             foreach ($invoice->items as $oldItem) {
 
-                $auditService->log(
+                $this->auditService->log(
                     $oldItem,
                     'deleted',
                     $oldItem->getAttributes(),
@@ -758,7 +748,7 @@ class SalesInvoiceController extends Controller
 
                 $invoiceItem = $invoice->items()->create($itemData);
 
-                $auditService->log(
+                $this->auditService->log(
                     $invoiceItem,
                     'created',
                     null,
@@ -777,7 +767,7 @@ class SalesInvoiceController extends Controller
             );
 
             // Audit invoice update
-            $auditService->log(
+            $this->auditService->log(
                 $invoice,
                 'updated',
                 $oldInvoiceValues,
@@ -809,28 +799,24 @@ class SalesInvoiceController extends Controller
         ]);
     }
 
-    public function approve(string $id, AuditService $auditService)
+    public function approve(Request $request, string $id)
     {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
         $user = auth()->user();
-
-        $companyId = $user->branches()->value('company_id');
-
-        $branchIds = $user->branches()
-            ->pluck('branches.id');
 
         $invoice = DB::transaction(function () use (
             $id,
+            $branch,
             $companyId,
-            $branchIds,
-            $auditService,
             $user
         ) {
 
             $invoice = SalesInvoice::query()
                 ->whereKey($id)
-                ->whereHas('branch', function ($query) use ($companyId, $branchIds) {
-                    $query->where('company_id', $companyId)
-                        ->whereIn('branches.id', $branchIds);
+                ->where('branch_id', $branch->id)
+                ->whereHas('customer', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId);
                 })
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -864,7 +850,7 @@ class SalesInvoiceController extends Controller
             ]);
 
             // Audit log
-            $auditService->log(
+            $this->auditService->log(
                 $invoice,
                 'approved',
                 $oldValues,
@@ -896,28 +882,24 @@ class SalesInvoiceController extends Controller
         ]);
     }
 
-    public function cancel(string $id, AuditService $auditService)
+    public function cancel(Request $request, string $id)
     {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
         $user = auth()->user();
-
-        $companyId = $user->branches()->value('company_id');
-
-        $branchIds = $user->branches()
-            ->pluck('branches.id');
 
         $invoice = DB::transaction(function () use (
             $id,
+            $branch,
             $companyId,
-            $branchIds,
-            $auditService,
             $user
         ) {
 
             $invoice = SalesInvoice::query()
                 ->whereKey($id)
-                ->whereHas('branch', function ($query) use ($companyId, $branchIds) {
-                    $query->where('company_id', $companyId)
-                        ->whereIn('branches.id', $branchIds);
+                ->where('branch_id', $branch->id)
+                ->whereHas('customer', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId);
                 })
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -954,7 +936,7 @@ class SalesInvoiceController extends Controller
                 'notes' => 'Sales invoice cancelled.',
             ]);
 
-            $auditService->log(
+            $this->auditService->log(
                 $invoice,
                 'cancelled',
                 $oldValues,
@@ -986,37 +968,25 @@ class SalesInvoiceController extends Controller
         ]);
     }
 
-    public function post(
-        string $id,
-        AuditService $auditService,
-        JournalEntryService $journalEntryService
-    ) {
+    public function post(Request $request, string $id)
+    {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
         $user = Auth::user();
-
-        $companyId = $user->branches()
-            ->value('company_id');
-
-        $branchIds = $user->branches()
-            ->pluck('branches.id');
 
         $invoice = DB::transaction(function () use (
             $id,
+            $branch,
             $companyId,
-            $branchIds,
-            $auditService,
-            $journalEntryService,
             $user
         ) {
 
             /** @var SalesInvoice $invoice */
             $invoice = SalesInvoice::query()
                 ->whereKey($id)
-                ->whereHas('branch', function ($query) use (
-                    $companyId,
-                    $branchIds
-                ) {
-                    $query->where('company_id', $companyId)
-                        ->whereIn('branches.id', $branchIds);
+                ->where('branch_id', $branch->id)
+                ->whereHas('customer', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId);
                 })
                 ->with('items')
                 ->lockForUpdate()
@@ -1153,7 +1123,7 @@ class SalesInvoiceController extends Controller
             $oldValues = $invoice->getAttributes();
 
             // Create and immediately post accounting entry
-            $journalEntry = $journalEntryService->createAndPost(
+            $journalEntry = $this->journalEntryService->createAndPost(
                 data: [
                     'branch_id' => $invoice->branch_id,
                     'fiscal_year_id' => $fiscalYear->id,
@@ -1188,7 +1158,7 @@ class SalesInvoiceController extends Controller
             ]);
 
             // Audit invoice posting
-            $auditService->log(
+            $this->auditService->log(
                 $invoice,
                 'posted',
                 $oldValues,
