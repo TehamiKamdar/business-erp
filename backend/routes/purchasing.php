@@ -62,29 +62,29 @@ Route::middleware('active.branch')->group(function() {
             ->middleware('permission:purchase_orders.cancel');
 
     });
-});
-
-Route::prefix('goods-receipts')->name('goods-receipts.')->group(function () {
-
-    Route::get('/', [GoodsReceiptController::class, 'index'])
-        ->middleware('permission:goods_receipts.view');
-
-    Route::post('/', [GoodsReceiptController::class, 'store'])
-        ->middleware('permission:goods_receipts.create');
-
-    Route::get('/{id}', [GoodsReceiptController::class, 'show'])
-        ->middleware('permission:goods_receipts.view');
-
-    Route::put('/{id}', [GoodsReceiptController::class, 'update'])
-        ->middleware('permission:goods_receipts.edit');
-
-    Route::patch('/{id}', [GoodsReceiptController::class, 'update'])
-        ->middleware('permission:goods_receipts.edit');
-
-    Route::post('/{id}/post', [GoodsReceiptController::class, 'post'])
-        ->middleware('permission:goods_receipts.edit');
-
-    Route::post('/{id}/cancel', [GoodsReceiptController::class, 'cancel'])
-        ->middleware('permission:goods_receipts.edit');
-        
+    
+    Route::prefix('goods-receipts')->name('goods-receipts.')->group(function () {
+    
+        Route::get('/', [GoodsReceiptController::class, 'index'])
+            ->middleware('permission:goods_receipts.view');
+    
+        Route::post('/', [GoodsReceiptController::class, 'store'])
+            ->middleware('permission:goods_receipts.create');
+    
+        Route::get('/{id}', [GoodsReceiptController::class, 'show'])
+            ->middleware('permission:goods_receipts.view');
+    
+        Route::put('/{id}', [GoodsReceiptController::class, 'update'])
+            ->middleware('permission:goods_receipts.edit');
+    
+        Route::patch('/{id}', [GoodsReceiptController::class, 'update'])
+            ->middleware('permission:goods_receipts.edit');
+    
+        Route::post('/{id}/post', [GoodsReceiptController::class, 'post'])
+            ->middleware('permission:goods_receipts.edit');
+    
+        Route::post('/{id}/cancel', [GoodsReceiptController::class, 'cancel'])
+            ->middleware('permission:goods_receipts.edit');
+            
+    });
 });

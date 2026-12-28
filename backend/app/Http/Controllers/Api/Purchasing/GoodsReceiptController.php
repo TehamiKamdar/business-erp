@@ -13,6 +13,7 @@ use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
 use App\Models\StockBalance;
 use App\Models\StockMovement;
+use App\Models\Warehouse;
 use App\Services\Accounting\JournalEntryService;
 use App\Services\AuditService;
 use Illuminate\Http\Request;
@@ -22,26 +23,27 @@ use Illuminate\Validation\Rule;
 
 class GoodsReceiptController extends Controller
 {
-    private function companyId()
-    {
-        return auth()->user()->branches()->value('company_id');
-    }
+    public function __construct(
+        protected AuditService $auditService
+    ) {}
 
-    private function accessibleBranch($branchId)
+    private function currentBranch(Request $request)
     {
-        return auth()->user()->branches()
-            ->where('branches.id', $branchId)
-            ->where('branches.company_id', $this->companyId())
-            ->exists();
+        return $request->attributes->get('currentBranch')
+            ?? abort(403, 'Active branch context is missing.');
     }
 
     public function index(Request $request)
     {
-        $query = GoodsReceipt::whereHas('purchaseOrder.branch', function ($q) {
-            $q->where('company_id', $this->companyId());
-        })
-            ->whereHas('purchaseOrder', function ($q) {
-                $q->whereIn('branch_id', auth()->user()->branches()->select('branches.id'));
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+
+        $query = GoodsReceipt::query()
+            ->whereHas('purchaseOrder', function ($query) use ($branch, $companyId) {
+                $query->where('branch_id', $branch->id)
+                    ->whereHas('branch', function ($branchQuery) use ($companyId) {
+                        $branchQuery->where('company_id', $companyId);
+                    });
             })
             ->with([
                 'purchaseOrder:id,order_number,supplier_id,branch_id',
@@ -80,6 +82,9 @@ class GoodsReceiptController extends Controller
 
     public function store(Request $request)
     {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+
         $validated = $request->validate([
             'purchase_order_id' => [
                 'required',
@@ -140,17 +145,19 @@ class GoodsReceiptController extends Controller
             ],
         ]);
 
-        return DB::transaction(function () use ($validated) {
+        return DB::transaction(function () use ($validated, $branch, $companyId) {
 
-            $purchaseOrder = PurchaseOrder::whereHas('branch', function ($query) {
-                $query->where('company_id', $this->companyId());
-            })
+            $purchaseOrder = PurchaseOrder::query()
+                ->where('branch_id', $branch->id)
+                ->whereHas('branch', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId);
+                })
                 ->lockForUpdate()
                 ->findOrFail($validated['purchase_order_id']);
 
-            if (!$this->accessibleBranch($purchaseOrder->branch_id)) {
-                abort(403, 'You do not have access to this purchase order.');
-            }
+            Warehouse::query()
+                ->where('branch_id', $branch->id)
+                ->findOrFail($validated['warehouse_id']);
 
             if (!in_array($purchaseOrder->status, [
                 'approved',
@@ -241,7 +248,7 @@ class GoodsReceiptController extends Controller
 
                 $goodsReceiptItem = $goodsReceipt->items()->create($receiptItem);
 
-                app(AuditService::class)->log(
+                $this->auditService->log(
                     $goodsReceiptItem,
                     'created',
                     null,
@@ -249,12 +256,12 @@ class GoodsReceiptController extends Controller
                     'Goods receipt item created.',
                     [],
                     auth()->user(),
-                    $this->companyId(),
-                    $purchaseOrder->branch_id
+                    $companyId,
+                    $branch->id
                 );
             }
 
-            app(AuditService::class)->log(
+            $this->auditService->log(
                 $goodsReceipt,
                 'created',
                 null,
@@ -269,8 +276,8 @@ class GoodsReceiptController extends Controller
                 'Goods receipt draft created.',
                 [],
                 auth()->user(),
-                $this->companyId(),
-                $purchaseOrder->branch_id
+                $companyId,
+                $branch->id
             );
 
             return response()->json([
@@ -287,13 +294,17 @@ class GoodsReceiptController extends Controller
         });
     }
 
-    public function show($id)
+    public function show(Request $request, string $id)
     {
-        $goodsReceipt = GoodsReceipt::whereHas('purchaseOrder.branch', function ($query) {
-            $query->where('company_id', $this->companyId());
-        })
-            ->whereHas('purchaseOrder', function ($query) {
-                $query->whereIn('branch_id', auth()->user()->branches()->select('branches.id'));
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+
+        $goodsReceipt = GoodsReceipt::query()
+            ->whereHas('purchaseOrder', function ($query) use ($branch, $companyId) {
+                $query->where('branch_id', $branch->id)
+                    ->whereHas('branch', function ($branchQuery) use ($companyId) {
+                        $branchQuery->where('company_id', $companyId);
+                    });
             })
             ->with([
                 'purchaseOrder.supplier',
@@ -312,17 +323,20 @@ class GoodsReceiptController extends Controller
             'data' => $goodsReceipt,
         ]);
     }
-
     
-    public function update(Request $request, $id)
+    public function update(Request $request, string $id)
     {
-        $goodsReceipt = GoodsReceipt::whereHas('purchaseOrder.branch', function ($query) {
-            $query->where('company_id', $this->companyId());
-        })->findOrFail($id);
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
-        if (!$this->accessibleBranch($goodsReceipt->purchaseOrder->branch_id)) {
-            abort(403, 'You do not have access to this goods receipt.');
-        }
+        $goodsReceipt = GoodsReceipt::query()
+            ->whereHas('purchaseOrder', function ($query) use ($branch, $companyId) {
+                $query->where('branch_id', $branch->id)
+                    ->whereHas('branch', function ($branchQuery) use ($companyId) {
+                        $branchQuery->where('company_id', $companyId);
+                    });
+            })
+            ->findOrFail($id);
 
         if ($goodsReceipt->status !== 'draft') {
             abort(422, 'Only draft goods receipts can be updated.');
@@ -391,7 +405,12 @@ class GoodsReceiptController extends Controller
             ],
         ]);
 
-        return DB::transaction(function () use ($validated, $goodsReceipt) {
+        return DB::transaction(function () use (
+            $validated,
+            $goodsReceipt,
+            $branch,
+            $companyId
+        ) {
 
             $goodsReceipt = GoodsReceipt::whereKey($goodsReceipt->id)
                 ->lockForUpdate()
@@ -401,13 +420,13 @@ class GoodsReceiptController extends Controller
                 abort(422, 'Only draft goods receipts can be updated.');
             }
 
-            $purchaseOrder = PurchaseOrder::whereKey($goodsReceipt->purchase_order_id)
+            $purchaseOrder = PurchaseOrder::query()
+                ->where('branch_id', $branch->id)
+                ->whereHas('branch', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId);
+                })
                 ->lockForUpdate()
-                ->firstOrFail();
-
-            if (!$this->accessibleBranch($purchaseOrder->branch_id)) {
-                abort(403, 'You do not have access to this purchase order.');
-            }
+                ->findOrFail($goodsReceipt->purchase_order_id);
 
             if (!in_array($purchaseOrder->status, [
                 'approved',
@@ -415,8 +434,6 @@ class GoodsReceiptController extends Controller
             ])) {
                 abort(422, 'The linked purchase order is no longer available for goods receipt updates.');
             }
-
-            $audit = app(AuditService::class);
 
             /*
             |--------------------------------------------------------------------------
@@ -454,7 +471,7 @@ class GoodsReceiptController extends Controller
 
                     $goodsReceipt->save();
 
-                    $audit->log(
+                    $this->auditService->log(
                         $goodsReceipt,
                         'updated',
                         $oldValues,
@@ -462,8 +479,8 @@ class GoodsReceiptController extends Controller
                         'Goods receipt header updated.',
                         [],
                         auth()->user(),
-                        $this->companyId(),
-                        $purchaseOrder->branch_id
+                        $companyId,
+                        $branch->id
                     );
                 }
             }
@@ -499,8 +516,6 @@ class GoodsReceiptController extends Controller
 
                     /*
                     * Other draft GRNs reserve their quantities.
-                    * Current GRN is excluded because its quantity
-                    * is being replaced.
                     */
 
                     $otherDraftReservedQuantity = (float) GoodsReceiptItem::whereHas(
@@ -526,7 +541,7 @@ class GoodsReceiptController extends Controller
                     }
 
                     /*
-                    * Always derive product details from PO item.
+                    * Derive product details from PO item.
                     */
 
                     $itemData = [
@@ -601,7 +616,7 @@ class GoodsReceiptController extends Controller
 
                             $receiptItem->save();
 
-                            $audit->log(
+                            $this->auditService->log(
                                 $receiptItem,
                                 $wasRemoved ? 'restored' : 'updated',
                                 $oldValues,
@@ -611,8 +626,8 @@ class GoodsReceiptController extends Controller
                                     : 'Goods receipt item updated.',
                                 [],
                                 auth()->user(),
-                                $this->companyId(),
-                                $purchaseOrder->branch_id
+                                $companyId,
+                                $branch->id
                             );
                         }
 
@@ -620,7 +635,7 @@ class GoodsReceiptController extends Controller
 
                         $receiptItem = $goodsReceipt->items()->create($itemData);
 
-                        $audit->log(
+                        $this->auditService->log(
                             $receiptItem,
                             'created',
                             null,
@@ -628,8 +643,8 @@ class GoodsReceiptController extends Controller
                             'New goods receipt item added.',
                             [],
                             auth()->user(),
-                            $this->companyId(),
-                            $purchaseOrder->branch_id
+                            $companyId,
+                            $branch->id
                         );
                     }
 
@@ -665,7 +680,7 @@ class GoodsReceiptController extends Controller
                         'is_removed' => true,
                     ]);
 
-                    $audit->log(
+                    $this->auditService->log(
                         $removedItem,
                         'removed',
                         $oldValues,
@@ -673,8 +688,8 @@ class GoodsReceiptController extends Controller
                         'Goods receipt item removed from draft.',
                         [],
                         auth()->user(),
-                        $this->companyId(),
-                        $purchaseOrder->branch_id
+                        $companyId,
+                        $branch->id
                     );
                 }
             }
@@ -693,19 +708,27 @@ class GoodsReceiptController extends Controller
         });
     }
 
-    public function post($id)
+    public function post(Request $request, string $id)
     {
-        return DB::transaction(function () use ($id) {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+        $branchId = $branch->id;
 
-            // 1. Find and lock GRN within user's company and accessible branches.
+        return DB::transaction(function () use (
+            $id,
+            $branch,
+            $companyId,
+            $branchId
+        ) {
+
+            // 1. Find and lock GRN within active branch.
             $goodsReceipt = GoodsReceipt::whereHas(
-                'purchaseOrder.branch',
-                function ($query) {
-                    $query->where('company_id', $this->companyId())
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()->select('branches.id')
-                        );
+                'purchaseOrder',
+                function ($query) use ($branch, $companyId) {
+                    $query->where('branch_id', $branch->id)
+                        ->whereHas('branch', function ($branchQuery) use ($companyId) {
+                            $branchQuery->where('company_id', $companyId);
+                        });
                 }
             )
                 ->lockForUpdate()
@@ -716,15 +739,12 @@ class GoodsReceiptController extends Controller
             }
 
             // 2. Lock linked purchase order.
-            $purchaseOrder = PurchaseOrder::whereHas('branch', function ($query) {
-                $query->where('company_id', $this->companyId());
-            })
+            $purchaseOrder = PurchaseOrder::where('branch_id', $branch->id)
+                ->whereHas('branch', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId);
+                })
                 ->lockForUpdate()
                 ->findOrFail($goodsReceipt->purchase_order_id);
-
-            if (!$this->accessibleBranch($purchaseOrder->branch_id)) {
-                abort(403, 'You do not have access to this purchase order.');
-            }
 
             if (!in_array($purchaseOrder->status, [
                 'approved',
@@ -766,10 +786,6 @@ class GoodsReceiptController extends Controller
                 abort(422, 'One or more GRN items do not belong to this purchase order.');
             }
 
-            $audit = app(AuditService::class);
-            $companyId = $this->companyId();
-            $branchId = $purchaseOrder->branch_id;
-
             // 5. Process each GRN item.
             foreach ($receiptItems as $receiptItem) {
 
@@ -803,7 +819,6 @@ class GoodsReceiptController extends Controller
                 }
 
                 // 6. Check remaining PO quantity.
-                // Exclude current GRN because it is being posted now.
                 $otherDraftReservedQuantity = (float) GoodsReceiptItem::whereHas(
                     'goodsReceipt',
                     function ($query) use ($goodsReceipt) {
@@ -829,7 +844,7 @@ class GoodsReceiptController extends Controller
                     );
                 }
 
-                // 7. Get or create stock balance safely using unique constraint.
+                // 7. Get or create stock balance.
                 $now = now();
 
                 DB::table('stock_balances')->insertOrIgnore([
@@ -862,7 +877,7 @@ class GoodsReceiptController extends Controller
                 $stockBalance->on_hand_quantity = $newBalance;
                 $stockBalance->save();
 
-                $audit->log(
+                $this->auditService->log(
                     $stockBalance,
                     'updated',
                     $oldBalanceValues,
@@ -899,7 +914,7 @@ class GoodsReceiptController extends Controller
 
                 $movement->save();
 
-                $audit->log(
+                $this->auditService->log(
                     $movement,
                     'created',
                     null,
@@ -918,7 +933,7 @@ class GoodsReceiptController extends Controller
                     $branchId
                 );
 
-                // 10. Update PO received quantity in PO unit.
+                // 10. Update PO received quantity.
                 $receivedPoQuantity = $baseQuantity / $poConversionFactor;
 
                 $oldPoReceivedQuantity = $purchaseOrderItem->received_quantity;
@@ -928,7 +943,7 @@ class GoodsReceiptController extends Controller
 
                 $purchaseOrderItem->save();
 
-                $audit->log(
+                $this->auditService->log(
                     $purchaseOrderItem,
                     'updated',
                     [
@@ -962,7 +977,7 @@ class GoodsReceiptController extends Controller
             if ($oldPoStatus !== $purchaseOrder->status) {
                 $purchaseOrder->save();
 
-                $audit->log(
+                $this->auditService->log(
                     $purchaseOrder,
                     'updated',
                     ['status' => $oldPoStatus],
@@ -975,6 +990,7 @@ class GoodsReceiptController extends Controller
                 );
             }
 
+            // 12. Create journal entry.
             $this->createGoodsReceiptJournalEntry(
                 $goodsReceipt,
                 $receiptItems,
@@ -982,14 +998,14 @@ class GoodsReceiptController extends Controller
                 $companyId
             );
 
-            // 12. Mark GRN as posted.
+            // 13. Mark GRN as posted.
             $oldGrnStatus = $goodsReceipt->status;
 
             $goodsReceipt->status = 'posted';
             $goodsReceipt->posted_at = now();
             $goodsReceipt->save();
 
-            $audit->log(
+            $this->auditService->log(
                 $goodsReceipt,
                 'posted',
                 [
@@ -1024,8 +1040,6 @@ class GoodsReceiptController extends Controller
             ]);
         });
     }
-
-
 
     private function createGoodsReceiptJournalEntry(
         GoodsReceipt $goodsReceipt,
@@ -1131,20 +1145,26 @@ class GoodsReceiptController extends Controller
         );
     }
 
-
-
-    public function cancel($id)
+    public function cancel(Request $request, string $id)
     {
-        return DB::transaction(function () use ($id) {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+        $branchId = $branch->id;
+
+        return DB::transaction(function () use (
+            $id,
+            $branch,
+            $companyId,
+            $branchId
+        ) {
 
             $goodsReceipt = GoodsReceipt::whereHas(
-                'purchaseOrder.branch',
-                function ($query) {
-                    $query->where('company_id', $this->companyId())
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()->select('branches.id')
-                        );
+                'purchaseOrder',
+                function ($query) use ($branch, $companyId) {
+                    $query->where('branch_id', $branch->id)
+                        ->whereHas('branch', function ($branchQuery) use ($companyId) {
+                            $branchQuery->where('company_id', $companyId);
+                        });
                 }
             )
                 ->lockForUpdate()
@@ -1154,20 +1174,19 @@ class GoodsReceiptController extends Controller
                 abort(422, 'Only draft goods receipts can be cancelled.');
             }
 
-            $purchaseOrder = PurchaseOrder::findOrFail(
-                $goodsReceipt->purchase_order_id
-            );
-
-            if (!$this->accessibleBranch($purchaseOrder->branch_id)) {
-                abort(403, 'You do not have access to this purchase order.');
-            }
+            $purchaseOrder = PurchaseOrder::where('branch_id', $branchId)
+                ->whereHas('branch', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId);
+                })
+                ->lockForUpdate()
+                ->findOrFail($goodsReceipt->purchase_order_id);
 
             $oldStatus = $goodsReceipt->status;
 
             $goodsReceipt->status = 'cancelled';
             $goodsReceipt->save();
 
-            app(AuditService::class)->log(
+            $this->auditService->log(
                 $goodsReceipt,
                 'cancelled',
                 ['status' => $oldStatus],
@@ -1177,8 +1196,8 @@ class GoodsReceiptController extends Controller
                     'purchase_order_id' => $purchaseOrder->id,
                 ],
                 auth()->user(),
-                $this->companyId(),
-                $purchaseOrder->branch_id
+                $companyId,
+                $branchId
             );
 
             return response()->json([
