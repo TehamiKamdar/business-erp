@@ -17,6 +17,10 @@ use Illuminate\Validation\ValidationException;
 
 class DeliveryController extends Controller
 {
+    public function __construct(
+        protected AuditService $auditService
+    ){}
+
     public function index(Request $request)
     {
         $companyId = auth()->user()
@@ -94,7 +98,7 @@ class DeliveryController extends Controller
         ]);
     }
 
-    public function store(Request $request, AuditService $auditService)
+    public function store(Request $request)
     {
         $validated = $request->validate([
             'sales_order_id' => ['required', 'uuid', 'exists:sales_orders,id'],
@@ -120,7 +124,6 @@ class DeliveryController extends Controller
 
         return DB::transaction(function () use (
             $validated,
-            $auditService,
             $companyId
         ) {
 
@@ -248,7 +251,7 @@ class DeliveryController extends Controller
 
                 $deliveryItem = $delivery->items()->create($item);
 
-                $auditService->log(
+            $this->auditService->log(
                     $deliveryItem,
                     'created',
                     null,
@@ -272,7 +275,7 @@ class DeliveryController extends Controller
                 'notes' => 'Delivery created.',
             ]);
 
-            $auditService->log(
+            $this->auditService->log(
                 $delivery,
                 'created',
                 null,
@@ -336,7 +339,7 @@ class DeliveryController extends Controller
         ]);
     }
     
-    public function update(Request $request, string $id, AuditService $auditService)
+    public function update(Request $request, string $id)
     {
         $validated = $request->validate([
             'delivery_date' => ['sometimes', 'required', 'date'],
@@ -366,8 +369,7 @@ class DeliveryController extends Controller
         $delivery = DB::transaction(function () use (
             $id,
             $validated,
-            $companyId,
-            $auditService
+            $companyId
         ) {
             $delivery = Delivery::query()
                 ->whereHas('salesOrder.branch', function ($query) use ($companyId) {
@@ -467,7 +469,7 @@ class DeliveryController extends Controller
 
                     $existingItem->delete();
 
-                    $auditService->log(
+                    $this->auditService->log(
                         $existingItem,
                         'deleted',
                         $oldValues,
@@ -484,7 +486,7 @@ class DeliveryController extends Controller
 
                     $deliveryItem = $delivery->items()->create($itemData);
 
-                    $auditService->log(
+                    $this->auditService->log(
                         $deliveryItem,
                         'created',
                         null,
@@ -500,7 +502,7 @@ class DeliveryController extends Controller
 
             $delivery->save();
 
-            $auditService->log(
+            $this->auditService->log(
                 $delivery,
                 'updated',
                 $oldDeliveryValues,
@@ -529,7 +531,7 @@ class DeliveryController extends Controller
         ]);
     }
 
-    public function dispatch(string $id, AuditService $auditService)
+    public function dispatch(string $id)
     {
         $companyId = auth()->user()
             ->branches()
@@ -537,8 +539,7 @@ class DeliveryController extends Controller
 
         $delivery = DB::transaction(function () use (
             $id,
-            $companyId,
-            $auditService
+            $companyId
         ) {
             $delivery = Delivery::query()
                 ->whereHas('salesOrder.branch', function ($query) use ($companyId) {
@@ -655,7 +656,7 @@ class DeliveryController extends Controller
 
                     $reservation->save();
 
-                    $auditService->log(
+                    $this->auditService->log(
                         $reservation,
                         'fulfilled',
                         $oldReservationValues,
@@ -706,7 +707,7 @@ class DeliveryController extends Controller
                 ]);
 
                 // Audit stock balance
-                $auditService->log(
+                $this->auditService->log(
                     $stockBalance,
                     'updated',
                     $oldBalanceValues,
@@ -719,7 +720,7 @@ class DeliveryController extends Controller
                 );
 
                 // Audit stock movement
-                $auditService->log(
+                $this->auditService->log(
                     $stockMovement,
                     'created',
                     null,
@@ -746,7 +747,7 @@ class DeliveryController extends Controller
 
                 $orderItem->save();
 
-                $auditService->log(
+                $this->auditService->log(
                     $orderItem,
                     'updated',
                     $oldOrderItemValues,
@@ -789,7 +790,7 @@ class DeliveryController extends Controller
                     'notes' => "Status updated after delivery {$delivery->delivery_number} dispatch.",
                 ]);
 
-                $auditService->log(
+                $this->auditService->log(
                     $salesOrder,
                     'status_changed',
                     ['status' => $oldOrderStatus],
@@ -816,7 +817,7 @@ class DeliveryController extends Controller
                 'notes' => 'Delivery dispatched successfully.',
             ]);
 
-            $auditService->log(
+            $this->auditService->log(
                 $delivery,
                 'dispatched',
                 $oldDeliveryValues,
@@ -847,8 +848,7 @@ class DeliveryController extends Controller
 
     public function deliver(
         Request $request,
-        string $id,
-        AuditService $auditService
+        string $id
     ) {
         $validated = $request->validate([
             'received_by_name' => [
@@ -865,8 +865,7 @@ class DeliveryController extends Controller
         $delivery = DB::transaction(function () use (
             $id,
             $validated,
-            $companyId,
-            $auditService
+            $companyId
         ) {
             $delivery = Delivery::query()
                 ->whereHas('salesOrder.branch', function ($query) use ($companyId) {
@@ -901,7 +900,7 @@ class DeliveryController extends Controller
                 'notes' => 'Delivery received by ' . $validated['received_by_name'],
             ]);
 
-            $auditService->log(
+            $this->auditService->log(
                 $delivery,
                 'delivered',
                 $oldValues,
@@ -930,7 +929,7 @@ class DeliveryController extends Controller
         ]);
     }
 
-    public function cancel(string $id, AuditService $auditService)
+    public function cancel(string $id)
     {
         $companyId = auth()->user()
             ->branches()
@@ -938,8 +937,7 @@ class DeliveryController extends Controller
 
         $delivery = DB::transaction(function () use (
             $id,
-            $companyId,
-            $auditService
+            $companyId
         ) {
             $delivery = Delivery::query()
                 ->whereHas('salesOrder.branch', function ($query) use ($companyId) {
@@ -972,7 +970,7 @@ class DeliveryController extends Controller
                 'notes' => 'Draft delivery cancelled.',
             ]);
 
-            $auditService->log(
+            $this->auditService->log(
                 $delivery,
                 'cancelled',
                 $oldValues,
