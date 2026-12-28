@@ -3,36 +3,32 @@
 namespace App\Http\Controllers\Api\Purchasing;
 
 use App\Http\Controllers\Controller;
-use App\Models\PurchaseRequest;
-use App\Models\Warehouse;
 use App\Models\Product;
+use App\Models\PurchaseRequest;
 use App\Models\Unit;
+use App\Models\Warehouse;
+use App\Services\AuditService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class PurchaseRequestController extends Controller
 {
-    private function companyId()
+    public function __construct(
+        protected AuditService $auditService
+    ) {}
+
+    private function currentBranch(Request $request)
     {
-        return auth()->user()
-            ->branches()
-            ->value('company_id');
+        return $request->attributes->get('currentBranch')
+            ?? abort(403, 'Active branch context is missing.');
     }
 
-    private function accessibleBranch($branchId)
-    {
-        return auth()->user()
-            ->branches()
-            ->where('branches.id', $branchId)
-            ->where('branches.company_id', $this->companyId())
-            ->exists();
-    }
-
-    private function validateItems(array $items)
+    private function validateItems(array $items, string $companyId)
     {
         foreach ($items as $item) {
-            $product = Product::where('company_id', $this->companyId())
+            $product = Product::where('company_id', $companyId)
                 ->where('status', 'active')
                 ->findOrFail($item['product_id']);
 
@@ -47,13 +43,19 @@ class PurchaseRequestController extends Controller
                 ->exists();
 
             if (!$validUnit) {
-                abort(422, "Selected unit is not an active purchase unit for product: {$product->name}");
+                abort(
+                    422,
+                    "Selected unit is not an active purchase unit for product: {$product->name}"
+                );
             }
         }
     }
 
     public function index(Request $request)
     {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+
         $query = PurchaseRequest::with([
             'branch',
             'warehouse',
@@ -61,17 +63,11 @@ class PurchaseRequestController extends Controller
             'approver',
             'items.product',
             'items.unit',
-        ])->whereHas('branch', function ($query) {
-            $query->where('company_id', $this->companyId());
-        });
-
-        if ($request->filled('branch_id')) {
-            if (!$this->accessibleBranch($request->branch_id)) {
-                abort(403, 'You do not have access to this branch.');
-            }
-
-            $query->where('branch_id', $request->branch_id);
-        }
+        ])
+            ->where('branch_id', $branch->id)
+            ->whereHas('branch', function ($query) use ($companyId) {
+                $query->where('company_id', $companyId);
+            });
 
         if ($request->filled('status')) {
             $query->where('status', $request->status);
@@ -94,8 +90,10 @@ class PurchaseRequestController extends Controller
 
     public function store(Request $request)
     {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+
         $validated = $request->validate([
-            'branch_id' => ['required', 'uuid', 'exists:branches,id'],
             'warehouse_id' => ['nullable', 'uuid', 'exists:warehouses,id'],
 
             'request_number' => [
@@ -120,21 +118,34 @@ class PurchaseRequestController extends Controller
             'items.*.notes' => ['nullable', 'string'],
         ]);
 
-        if (!$this->accessibleBranch($validated['branch_id'])) {
-            abort(403, 'You do not have access to this branch.');
-        }
-
+        // Warehouse active branch validation
         if (!empty($validated['warehouse_id'])) {
-            $warehouse = Warehouse::where('branch_id', $validated['branch_id'])
+            Warehouse::query()
+                ->where('branch_id', $branch->id)
                 ->findOrFail($validated['warehouse_id']);
         }
 
-        $this->validateItems($validated['items']);
+        // Validate products and purchase units against company
+        $this->validateItems($validated['items'], $companyId);
 
-        $purchaseRequest = DB::transaction(function () use ($validated) {
+        // Request number uniqueness within active branch
+        $requestExists = PurchaseRequest::query()
+            ->where('branch_id', $branch->id)
+            ->where('request_number', $validated['request_number'])
+            ->exists();
 
+        if ($requestExists) {
+            throw ValidationException::withMessages([
+                'request_number' => 'This request number already exists in this branch.',
+            ]);
+        }
+
+        $purchaseRequest = DB::transaction(function () use (
+            $validated,
+            $branch
+        ) {
             $purchaseRequest = PurchaseRequest::create([
-                'branch_id' => $validated['branch_id'],
+                'branch_id' => $branch->id,
                 'warehouse_id' => $validated['warehouse_id'] ?? null,
                 'request_number' => $validated['request_number'],
                 'request_date' => $validated['request_date'] ?? now(),
@@ -150,6 +161,20 @@ class PurchaseRequestController extends Controller
             return $purchaseRequest;
         });
 
+        $this->auditService->log(
+            auditable: $purchaseRequest,
+            action: 'created',
+            newValues: $purchaseRequest->getAttributes(),
+            description: 'Purchase request created successfully.',
+            metadata: [
+                'items_count' => count($validated['items']),
+                'request_number' => $purchaseRequest->request_number,
+                'priority' => $purchaseRequest->priority,
+            ],
+            companyId: $branch->company_id,
+            branchId: $branch->id
+        );
+
         return response()->json([
             'message' => 'Purchase request created successfully.',
             'data' => $purchaseRequest->load([
@@ -162,8 +187,11 @@ class PurchaseRequestController extends Controller
         ], 201);
     }
 
-    public function show($id)
+    public function show(Request $request, string $id)
     {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+
         $purchaseRequest = PurchaseRequest::with([
             'branch',
             'warehouse',
@@ -173,29 +201,28 @@ class PurchaseRequestController extends Controller
             'items.unit',
             'purchaseOrders',
         ])
-            ->whereHas('branch', function ($query) {
-                $query->where('company_id', $this->companyId());
+            ->where('branch_id', $branch->id)
+            ->whereHas('branch', function ($query) use ($companyId) {
+                $query->where('company_id', $companyId);
             })
             ->findOrFail($id);
-
-        if (!$this->accessibleBranch($purchaseRequest->branch_id)) {
-            abort(403, 'You do not have access to this branch.');
-        }
 
         return response()->json([
             'data' => $purchaseRequest,
         ]);
     }
 
-    public function update(Request $request, $id)
+    public function update(Request $request, string $id)
     {
-        $purchaseRequest = PurchaseRequest::whereHas('branch', function ($query) {
-            $query->where('company_id', $this->companyId());
-        })->findOrFail($id);
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
-        if (!$this->accessibleBranch($purchaseRequest->branch_id)) {
-            abort(403, 'You do not have access to this branch.');
-        }
+        $purchaseRequest = PurchaseRequest::query()
+            ->where('branch_id', $branch->id)
+            ->whereHas('branch', function ($query) use ($companyId) {
+                $query->where('company_id', $companyId);
+            })
+            ->findOrFail($id);
 
         if ($purchaseRequest->status !== 'draft') {
             return response()->json([
@@ -212,7 +239,7 @@ class PurchaseRequestController extends Controller
                 'string',
                 'max:255',
                 Rule::unique('purchase_requests', 'request_number')
-                    ->where('branch_id', $purchaseRequest->branch_id)
+                    ->where('branch_id', $branch->id)
                     ->ignore($purchaseRequest->id),
             ],
 
@@ -233,17 +260,19 @@ class PurchaseRequestController extends Controller
             'items.*.notes' => ['nullable', 'string'],
         ]);
 
-        if (array_key_exists('warehouse_id', $validated) && $validated['warehouse_id'] !== null) {
-            Warehouse::where('branch_id', $purchaseRequest->branch_id)
+        if (
+            array_key_exists('warehouse_id', $validated) &&
+            $validated['warehouse_id'] !== null
+        ) {
+            Warehouse::where('branch_id', $branch->id)
                 ->findOrFail($validated['warehouse_id']);
         }
 
         if (isset($validated['items'])) {
-            $this->validateItems($validated['items']);
+            $this->validateItems($validated['items'], $companyId);
         }
 
-        DB::transaction(function () use ($purchaseRequest, $validated) {
-
+        DB::transaction(function () use ($purchaseRequest, $validated, $branch) {
             $items = $validated['items'] ?? null;
 
             $purchaseRequest->update(
@@ -268,15 +297,17 @@ class PurchaseRequestController extends Controller
         ]);
     }
 
-    public function submit($id)
+    public function submit(Request $request, string $id)
     {
-        $purchaseRequest = PurchaseRequest::whereHas('branch', function ($query) {
-            $query->where('company_id', $this->companyId());
-        })->findOrFail($id);
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
-        if (!$this->accessibleBranch($purchaseRequest->branch_id)) {
-            abort(403, 'You do not have access to this branch.');
-        }
+        $purchaseRequest = PurchaseRequest::query()
+            ->where('branch_id', $branch->id)
+            ->whereHas('branch', function ($query) use ($companyId) {
+                $query->where('company_id', $companyId);
+            })
+            ->findOrFail($id);
 
         if ($purchaseRequest->status !== 'draft') {
             return response()->json([
@@ -290,19 +321,24 @@ class PurchaseRequestController extends Controller
 
         return response()->json([
             'message' => 'Purchase request submitted successfully.',
-            'data' => $purchaseRequest->fresh()->load('items.product', 'items.unit'),
+            'data' => $purchaseRequest->fresh()->load(
+                'items.product',
+                'items.unit'
+            ),
         ]);
     }
 
-    public function approve($id)
+    public function approve(Request $request, string $id)
     {
-        $purchaseRequest = PurchaseRequest::whereHas('branch', function ($query) {
-            $query->where('company_id', $this->companyId());
-        })->findOrFail($id);
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
-        if (!$this->accessibleBranch($purchaseRequest->branch_id)) {
-            abort(403, 'You do not have access to this branch.');
-        }
+        $purchaseRequest = PurchaseRequest::query()
+            ->where('branch_id', $branch->id)
+            ->whereHas('branch', function ($query) use ($companyId) {
+                $query->where('company_id', $companyId);
+            })
+            ->findOrFail($id);
 
         if ($purchaseRequest->status !== 'pending') {
             return response()->json([
@@ -327,19 +363,21 @@ class PurchaseRequestController extends Controller
         ]);
     }
 
-    public function reject(Request $request, $id)
+    public function reject(Request $request, string $id)
     {
         $validated = $request->validate([
             'rejection_reason' => ['required', 'string', 'max:2000'],
         ]);
 
-        $purchaseRequest = PurchaseRequest::whereHas('branch', function ($query) {
-            $query->where('company_id', $this->companyId());
-        })->findOrFail($id);
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
-        if (!$this->accessibleBranch($purchaseRequest->branch_id)) {
-            abort(403, 'You do not have access to this branch.');
-        }
+        $purchaseRequest = PurchaseRequest::query()
+            ->where('branch_id', $branch->id)
+            ->whereHas('branch', function ($query) use ($companyId) {
+                $query->where('company_id', $companyId);
+            })
+            ->findOrFail($id);
 
         if ($purchaseRequest->status !== 'pending') {
             return response()->json([
@@ -365,19 +403,21 @@ class PurchaseRequestController extends Controller
         ]);
     }
 
-    public function cancel(Request $request, $id)
+    public function cancel(Request $request, string $id)
     {
         $validated = $request->validate([
             'cancellation_reason' => ['required', 'string', 'max:2000'],
         ]);
 
-        $purchaseRequest = PurchaseRequest::whereHas('branch', function ($query) {
-            $query->where('company_id', $this->companyId());
-        })->findOrFail($id);
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
-        if (!$this->accessibleBranch($purchaseRequest->branch_id)) {
-            abort(403, 'You do not have access to this branch.');
-        }
+        $purchaseRequest = PurchaseRequest::query()
+            ->where('branch_id', $branch->id)
+            ->whereHas('branch', function ($query) use ($companyId) {
+                $query->where('company_id', $companyId);
+            })
+            ->findOrFail($id);
 
         if (!in_array($purchaseRequest->status, ['draft', 'pending'])) {
             return response()->json([
