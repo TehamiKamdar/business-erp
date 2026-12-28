@@ -272,7 +272,14 @@ class PurchaseRequestController extends Controller
             $this->validateItems($validated['items'], $companyId);
         }
 
-        DB::transaction(function () use ($purchaseRequest, $validated, $branch) {
+        $updatedRequest = DB::transaction(function () use (
+            $purchaseRequest,
+            $validated,
+            $branch,
+            $companyId
+        ) {
+            $oldValues = $purchaseRequest->getAttributes();
+
             $items = $validated['items'] ?? null;
 
             $purchaseRequest->update(
@@ -283,11 +290,31 @@ class PurchaseRequestController extends Controller
                 $purchaseRequest->items()->delete();
                 $purchaseRequest->items()->createMany($items);
             }
+
+            $updatedRequest = $purchaseRequest->fresh();
+
+            $this->auditService->log(
+                auditable: $updatedRequest,
+                action: 'updated',
+                oldValues: $oldValues,
+                newValues: $updatedRequest->getAttributes(),
+                description: 'Purchase request updated successfully.',
+                metadata: [
+                    'request_number' => $updatedRequest->request_number,
+                    'priority' => $updatedRequest->priority,
+                    'items_updated' => $items !== null,
+                    'items_count' => $updatedRequest->items()->count(),
+                ],
+                companyId: $companyId,
+                branchId: $branch->id
+            );
+
+            return $updatedRequest;
         });
 
         return response()->json([
             'message' => 'Purchase request updated successfully.',
-            'data' => $purchaseRequest->fresh()->load([
+            'data' => $updatedRequest->load([
                 'branch',
                 'warehouse',
                 'requester',
@@ -315,13 +342,42 @@ class PurchaseRequestController extends Controller
             ], 422);
         }
 
-        $purchaseRequest->update([
-            'status' => 'pending',
-        ]);
+        $submittedRequest = DB::transaction(function () use (
+            $purchaseRequest,
+            $branch,
+            $companyId
+        ) {
+            $oldValues = $purchaseRequest->getAttributes();
+
+            $purchaseRequest->update([
+                'status' => 'pending',
+            ]);
+
+            $submittedRequest = $purchaseRequest->fresh();
+
+            $this->auditService->log(
+                auditable: $submittedRequest,
+                action: 'submitted',
+                oldValues: $oldValues,
+                newValues: $submittedRequest->getAttributes(),
+                description: 'Purchase request submitted successfully.',
+                metadata: [
+                    'request_number' => $submittedRequest->request_number,
+                    'priority' => $submittedRequest->priority,
+                    'items_count' => $submittedRequest->items()->count(),
+                    'previous_status' => 'draft',
+                    'new_status' => 'pending',
+                ],
+                companyId: $companyId,
+                branchId: $branch->id
+            );
+
+            return $submittedRequest;
+        });
 
         return response()->json([
             'message' => 'Purchase request submitted successfully.',
-            'data' => $purchaseRequest->fresh()->load(
+            'data' => $submittedRequest->load(
                 'items.product',
                 'items.unit'
             ),
@@ -346,15 +402,44 @@ class PurchaseRequestController extends Controller
             ], 422);
         }
 
-        $purchaseRequest->update([
-            'status' => 'approved',
-            'approved_by' => auth()->id(),
-            'approved_at' => now(),
-        ]);
+        $approvedRequest = DB::transaction(function () use (
+            $purchaseRequest,
+            $branch,
+            $companyId
+        ) {
+            $oldValues = $purchaseRequest->getAttributes();
+
+            $purchaseRequest->update([
+                'status' => 'approved',
+                'approved_by' => auth()->id(),
+                'approved_at' => now(),
+            ]);
+
+            $approvedRequest = $purchaseRequest->fresh();
+
+            $this->auditService->log(
+                auditable: $approvedRequest,
+                action: 'approved',
+                oldValues: $oldValues,
+                newValues: $approvedRequest->getAttributes(),
+                description: 'Purchase request approved successfully.',
+                metadata: [
+                    'request_number' => $approvedRequest->request_number,
+                    'priority' => $approvedRequest->priority,
+                    'items_count' => $approvedRequest->items()->count(),
+                    'previous_status' => 'pending',
+                    'new_status' => 'approved',
+                ],
+                companyId: $companyId,
+                branchId: $branch->id
+            );
+
+            return $approvedRequest;
+        });
 
         return response()->json([
             'message' => 'Purchase request approved successfully.',
-            'data' => $purchaseRequest->fresh()->load([
+            'data' => $approvedRequest->load([
                 'requester',
                 'approver',
                 'items.product',
@@ -385,16 +470,45 @@ class PurchaseRequestController extends Controller
             ], 422);
         }
 
-        $purchaseRequest->update([
-            'status' => 'rejected',
-            'rejected_by' => auth()->id(),
-            'rejected_at' => now(),
-            'rejection_reason' => $validated['rejection_reason'],
-        ]);
+        $rejectedRequest = DB::transaction(function () use (
+            $purchaseRequest,
+            $validated,
+            $branch,
+            $companyId
+        ) {
+            $oldValues = $purchaseRequest->getAttributes();
+
+            $purchaseRequest->update([
+                'status' => 'rejected',
+                'rejected_by' => auth()->id(),
+                'rejected_at' => now(),
+                'rejection_reason' => $validated['rejection_reason'],
+            ]);
+
+            $rejectedRequest = $purchaseRequest->fresh();
+
+            $this->auditService->log(
+                auditable: $rejectedRequest,
+                action: 'rejected',
+                oldValues: $oldValues,
+                newValues: $rejectedRequest->getAttributes(),
+                description: 'Purchase request rejected.',
+                metadata: [
+                    'request_number' => $rejectedRequest->request_number,
+                    'previous_status' => 'pending',
+                    'new_status' => 'rejected',
+                    'rejection_reason' => $validated['rejection_reason'],
+                ],
+                companyId: $companyId,
+                branchId: $branch->id
+            );
+
+            return $rejectedRequest;
+        });
 
         return response()->json([
             'message' => 'Purchase request rejected successfully.',
-            'data' => $purchaseRequest->fresh()->load([
+            'data' => $rejectedRequest->load([
                 'requester',
                 'rejecter',
                 'items.product',
@@ -425,16 +539,45 @@ class PurchaseRequestController extends Controller
             ], 422);
         }
 
-        $purchaseRequest->update([
-            'status' => 'canceled',
-            'canceled_by' => auth()->id(),
-            'canceled_at' => now(),
-            'cancellation_reason' => $validated['cancellation_reason'],
-        ]);
+        $canceledRequest = DB::transaction(function () use (
+            $purchaseRequest,
+            $validated,
+            $branch,
+            $companyId
+        ) {
+            $oldValues = $purchaseRequest->getAttributes();
+
+            $purchaseRequest->update([
+                'status' => 'canceled',
+                'canceled_by' => auth()->id(),
+                'canceled_at' => now(),
+                'cancellation_reason' => $validated['cancellation_reason'],
+            ]);
+
+            $canceledRequest = $purchaseRequest->fresh();
+
+            $this->auditService->log(
+                auditable: $canceledRequest,
+                action: 'canceled',
+                oldValues: $oldValues,
+                newValues: $canceledRequest->getAttributes(),
+                description: 'Purchase request canceled.',
+                metadata: [
+                    'request_number' => $canceledRequest->request_number,
+                    'previous_status' => $oldValues['status'],
+                    'new_status' => 'canceled',
+                    'cancellation_reason' => $validated['cancellation_reason'],
+                ],
+                companyId: $companyId,
+                branchId: $branch->id
+            );
+
+            return $canceledRequest;
+        });
 
         return response()->json([
             'message' => 'Purchase request canceled successfully.',
-            'data' => $purchaseRequest->fresh()->load([
+            'data' => $canceledRequest->load([
                 'requester',
                 'canceler',
                 'items.product',
