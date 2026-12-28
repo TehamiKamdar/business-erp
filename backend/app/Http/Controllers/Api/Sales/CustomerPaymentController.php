@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api\Sales;
 
 use App\Http\Controllers\Controller;
 use App\Models\AccountingPeriod;
-use App\Models\Branch;
 use App\Models\CashBankAccount;
 use App\Models\ChartOfAccount;
 use App\Models\Customer;
@@ -27,32 +26,16 @@ class CustomerPaymentController extends Controller
         protected AuditService $auditService
     ) {}
 
-    private function companyId(): string
+    private function currentBranch(Request $request)
     {
-        $companyIds = auth()->user()
-            ->branches()
-            ->pluck('company_id')
-            ->unique()
-            ->values();
-
-        abort_if($companyIds->count() !== 1, 403, 'Company context not found.');
-
-        return $companyIds->first();
-    }
-
-    private function authorizeBranch(string $branchId): void
-    {
-        $hasAccess = auth()->user()
-            ->branches()
-            ->where('branches.id', $branchId)
-            ->exists();
-
-        abort_unless($hasAccess, 403, 'You do not have access to this branch.');
+        return $request->attributes->get('currentBranch')
+            ?? abort(403, 'Active branch context is missing.');
     }
     
     public function index(Request $request)
     {
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $payments = CustomerPayment::with([
             'customer',
@@ -62,11 +45,9 @@ class CustomerPaymentController extends Controller
             'creator',
             'allocations.salesInvoice',
         ])
+            ->where('branch_id', $branch->id)
             ->whereHas('customer', function ($query) use ($companyId) {
                 $query->where('company_id', $companyId);
-            })
-            ->when($request->branch_id, function ($query, $branchId) {
-                $query->where('branch_id', $branchId);
             })
             ->when($request->customer_id, function ($query, $customerId) {
                 $query->where('customer_id', $customerId);
@@ -77,8 +58,8 @@ class CustomerPaymentController extends Controller
             ->when($request->payment_method_id, function ($query, $methodId) {
                 $query->where('payment_method_id', $methodId);
             })
-            ->when($request->status, function ($query, $status) {
-                $query->where('status', $status);
+            ->when($request->filled('status'), function ($query) use ($request) {
+                $query->where('status', $request->status);
             })
             ->when($request->from_date, function ($query, $date) {
                 $query->whereDate('payment_date', '>=', $date);
@@ -103,11 +84,11 @@ class CustomerPaymentController extends Controller
 
     public function store(Request $request)
     {
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $validated = $request->validate([
             'customer_id' => ['required', 'uuid', 'exists:customers,id'],
-            'branch_id' => ['required', 'uuid', 'exists:branches,id'],
             'cash_bank_account_id' => ['nullable', 'uuid', 'exists:cash_bank_accounts,id'],
             'payment_method_id' => ['nullable', 'uuid', 'exists:payment_methods,id'],
             'receipt_number' => ['required', 'string', 'max:100'],
@@ -130,18 +111,11 @@ class CustomerPaymentController extends Controller
             ],
         ]);
 
-        $payment = DB::transaction(function () use ($validated, $companyId) {
+        $payment = DB::transaction(function () use ($validated, $companyId, $branch) {
 
             $customer = Customer::where('company_id', $companyId)
                 ->whereKey($validated['customer_id'])
                 ->firstOrFail();
-
-            $branch = Branch::where('company_id', $companyId)
-                ->where('company_id', $companyId)
-                ->whereKey($validated['branch_id'])
-                ->firstOrFail();
-
-            $this->authorizeBranch($branch->id);
 
             $currency = strtoupper($validated['currency']);
 
@@ -281,9 +255,10 @@ class CustomerPaymentController extends Controller
         ], 201);
     }
 
-    public function show(string $paymentId)
+    public function show(Request $request, string $paymentId)
     {
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $payment = CustomerPayment::with([
             'customer',
@@ -293,13 +268,12 @@ class CustomerPaymentController extends Controller
             'creator',
             'allocations.salesInvoice',
         ])
+            ->where('branch_id', $branch->id)
             ->whereHas('customer', function ($query) use ($companyId) {
                 $query->where('company_id', $companyId);
             })
             ->whereKey($paymentId)
             ->firstOrFail();
-
-        $this->authorizeBranch($payment->branch_id);
 
         return response()->json([
             'data' => $payment,
@@ -308,11 +282,11 @@ class CustomerPaymentController extends Controller
 
     public function update(Request $request, string $paymentId)
     {
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $validated = $request->validate([
             'customer_id' => ['required', 'uuid', 'exists:customers,id'],
-            'branch_id' => ['required', 'uuid', 'exists:branches,id'],
             'cash_bank_account_id' => ['nullable', 'uuid', 'exists:cash_bank_accounts,id'],
             'payment_method_id' => ['nullable', 'uuid', 'exists:payment_methods,id'],
             'receipt_number' => ['required', 'string', 'max:100'],
@@ -335,16 +309,15 @@ class CustomerPaymentController extends Controller
             ],
         ]);
 
-        $payment = DB::transaction(function () use ($validated, $companyId, $paymentId) {
+        $payment = DB::transaction(function () use ($validated, $companyId, $paymentId, $branch) {
 
-            $payment = CustomerPayment::whereHas('customer', function ($query) use ($companyId) {
-                $query->where('company_id', $companyId);
-            })
+            $payment = CustomerPayment::where('branch_id', $branch->id)
+                ->whereHas('customer', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId);
+                })
                 ->whereKey($paymentId)
                 ->lockForUpdate()
                 ->firstOrFail();
-
-            $this->authorizeBranch($payment->branch_id);
 
             if ($payment->status !== 'draft') {
                 throw ValidationException::withMessages([
@@ -355,12 +328,6 @@ class CustomerPaymentController extends Controller
             $customer = Customer::where('company_id', $companyId)
                 ->whereKey($validated['customer_id'])
                 ->firstOrFail();
-
-            $branch = Branch::where('company_id', $companyId)
-                ->whereKey($validated['branch_id'])
-                ->firstOrFail();
-
-            $this->authorizeBranch($branch->id);
 
             $currency = strtoupper($validated['currency']);
 
@@ -454,7 +421,7 @@ class CustomerPaymentController extends Controller
                     [],
                     null,
                     $companyId,
-                    $payment->branch_id
+                    $branch->id
                 );
             }
 
@@ -525,20 +492,20 @@ class CustomerPaymentController extends Controller
         ]);
     }
 
-    public function post(string $paymentId)
+    public function post(Request $request, string $paymentId)
     {
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
-        $payment = DB::transaction(function () use ($paymentId, $companyId) {
+        $payment = DB::transaction(function () use ($paymentId, $companyId, $branch) {
 
-            $payment = CustomerPayment::whereHas('customer', function ($query) use ($companyId) {
-                $query->where('company_id', $companyId);
-            })
+            $payment = CustomerPayment::where('branch_id', $branch->id)
+                ->whereHas('customer', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId);
+                })
                 ->whereKey($paymentId)
                 ->lockForUpdate()
                 ->firstOrFail();
-
-            $this->authorizeBranch($payment->branch_id);
 
             if ($payment->status !== 'draft') {
                 throw ValidationException::withMessages([
@@ -893,20 +860,20 @@ class CustomerPaymentController extends Controller
         ]);
     }
 
-    public function cancel(string $paymentId)
+    public function cancel(Request $request, string $paymentId)
     {
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
-        $payment = DB::transaction(function () use ($paymentId, $companyId) {
+        $payment = DB::transaction(function () use ($paymentId, $companyId, $branch) {
 
-            $payment = CustomerPayment::whereHas('customer', function ($query) use ($companyId) {
-                $query->where('company_id', $companyId);
-            })
+            $payment = CustomerPayment::where('branch_id', $branch->id)
+                ->whereHas('customer', function ($query) use ($companyId) {
+                    $query->where('company_id', $companyId);
+                })
                 ->whereKey($paymentId)
                 ->lockForUpdate()
                 ->firstOrFail();
-
-            $this->authorizeBranch($payment->branch_id);
 
             if ($payment->status === 'cancelled') {
                 throw ValidationException::withMessages([
@@ -1048,7 +1015,10 @@ class CustomerPaymentController extends Controller
 
             // Reverse cash/bank transaction.
             $account = CashBankAccount::where('company_id', $companyId)
-                ->where('branch_id', $payment->branch_id)
+                ->where(function ($query) use ($payment) {
+                    $query->whereNull('branch_id')
+                        ->orWhere('branch_id', $payment->branch_id);
+                })
                 ->whereKey($payment->cash_bank_account_id)
                 ->lockForUpdate()
                 ->firstOrFail();

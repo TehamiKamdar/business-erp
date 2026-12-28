@@ -21,30 +21,17 @@ class CashBankAccountController extends Controller
         protected AuditService $auditService
     ) {}
 
-    private function companyId(): string
+    private function currentBranch(Request $request)
     {
-        $companyIds = auth()->user()
-            ->branches()
-            ->pluck('company_id')
-            ->unique()
-            ->values();
-
-        abort_if($companyIds->count() !== 1, 403, 'Company context not found.');
-
-        return $companyIds->first();
+        return $request->attributes->get('currentBranch')
+            ?? abort(403, 'Active branch context is missing.');
     }
-
-    private function branchIds()
-    {
-        return auth()->user()
-            ->branches()
-            ->pluck('branches.id');
-    }
-
 
     public function openingBalance(Request $request)
     {
-        $companyId = $this->companyId();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+
 
         $validated = $request->validate([
             'cash_account_id' => ['required', 'uuid'],
@@ -436,26 +423,15 @@ class CashBankAccountController extends Controller
 
     public function index(Request $request)
     {
-        $companyId = $this->companyId();
-        $branchIds = $this->branchIds();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $accounts = CashBankAccount::query()
             ->with(['branch', 'chartOfAccount'])
             ->where('company_id', $companyId)
-            ->where(function ($query) use ($branchIds) {
+            ->where(function ($query) use ($branch) {
                 $query->whereNull('branch_id')
-                    ->orWhereIn('branch_id', $branchIds);
-            })
-            ->when($request->filled('branch_id'), function ($query) use ($request, $branchIds) {
-                $branchId = $request->branch_id;
-
-                abort_unless(
-                    $branchIds->contains($branchId),
-                    403,
-                    'Unauthorized branch access.'
-                );
-
-                $query->where('branch_id', $branchId);
+                    ->orWhere('branch_id', $branch->id);
             })
             ->when($request->filled('account_type'), function ($query) use ($request) {
                 $query->where('account_type', $request->account_type);
@@ -481,11 +457,15 @@ class CashBankAccountController extends Controller
 
     public function store(Request $request)
     {
-        $companyId = $this->companyId();
-        $branchIds = $this->branchIds();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $validated = $request->validate([
-            'branch_id' => ['nullable', 'uuid', 'exists:branches,id'],
+            'branch_id' => [
+                'nullable',
+                'uuid',
+                Rule::in([$branch->id]),
+            ],
             'account_name' => ['required', 'string', 'max:255'],
             'account_type' => ['required', Rule::in(['cash', 'bank'])],
             'chart_of_account_id' => [
@@ -500,13 +480,6 @@ class CashBankAccountController extends Controller
             'currency' => ['required', 'string', 'size:3'],
             'notes' => ['nullable', 'string'],
         ]);
-
-        if (
-            !empty($validated['branch_id']) &&
-            !$branchIds->contains($validated['branch_id'])
-        ) {
-            abort(403, 'Unauthorized branch access.');
-        }
 
         $expectedAccountCode = $validated['account_type'] === 'cash'
             ? '1112'
@@ -558,17 +531,17 @@ class CashBankAccountController extends Controller
         ], 201);
     }
 
-    public function show(string $accountId)
+    public function show(Request $request, string $accountId)
     {
-        $companyId = $this->companyId();
-        $branchIds = $this->branchIds();
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $account = CashBankAccount::query()
             ->with(['branch', 'chartOfAccount'])
             ->where('company_id', $companyId)
-            ->where(function ($query) use ($branchIds) {
+            ->where(function ($query) use ($branch) {
                 $query->whereNull('branch_id')
-                    ->orWhereIn('branch_id', $branchIds);
+                    ->orWhere('branch_id', $branch->id);
             })
             ->where('id', $accountId)
             ->firstOrFail();
