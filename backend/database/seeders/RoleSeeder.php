@@ -94,7 +94,7 @@ class RoleSeeder extends Seeder
                 'description' => 'Handles daily customer and sales operations.',
                 'module_actions' => [
                     'Sales' => [
-                        'view', 'create', 'edit', 'submit',
+                        'view', 'create', 'edit', 'submit', 
                         'cancel', 'export', 'print', 'apply_discount',
                     ],
                 ],

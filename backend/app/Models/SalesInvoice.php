@@ -97,4 +97,9 @@ class SalesInvoice extends Model
     {
         return $this->hasMany(SalesInvoiceStatusHistory::class);
     }
+
+    public function creditNotes()
+    {
+        return $this->hasMany(SalesCreditNote::class);
+    }
 }

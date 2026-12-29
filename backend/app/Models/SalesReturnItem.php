@@ -18,6 +18,8 @@ class SalesReturnItem extends Model
         'conversion_factor',
         'base_quantity',
         'unit_price',
+        'discount_amount',
+        'tax_amount',
         'total_amount',
         'reason',
     ];
@@ -29,6 +31,8 @@ class SalesReturnItem extends Model
             'conversion_factor' => 'decimal:8',
             'base_quantity' => 'decimal:8',
             'unit_price' => 'decimal:2',
+            'discount_amount' => 'decimal:2',
+            'tax_amount' => 'decimal:2',
             'total_amount' => 'decimal:2',
         ];
     }
@@ -51,5 +55,15 @@ class SalesReturnItem extends Model
     public function unit()
     {
         return $this->belongsTo(Unit::class);
+    }
+
+    public function inventoryBatchReturnAllocations()
+    {
+        return $this->hasMany(InventoryBatchReturnAllocation::class);
+    }
+
+    public function creditNoteItem()
+    {
+        return $this->hasOne(SalesCreditNoteItem::class);
     }
 }

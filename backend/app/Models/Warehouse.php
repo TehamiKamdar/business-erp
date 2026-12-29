@@ -93,4 +93,9 @@ class Warehouse extends Model
     {
         return $this->hasMany(StockReservation::class);
     }
+
+    public function inventoryBatches()
+    {
+        return $this->hasMany(InventoryBatch::class);
+    }
 }

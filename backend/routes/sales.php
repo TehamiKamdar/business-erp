@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\Sales\CustomerPaymentController;
 use App\Http\Controllers\Api\Sales\CustomerPriceController;
 use App\Http\Controllers\Api\Sales\SalesInvoiceController;
 use App\Http\Controllers\Api\Sales\SalesOrderController;
+use App\Http\Controllers\Api\Sales\SalesReturnController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('customer-prices')->group(function () {
@@ -66,6 +67,30 @@ Route::middleware('active.branch')->group(function () {
 
         Route::post('/{id}/cancel', [SalesInvoiceController::class, 'cancel'])
             ->middleware('permission:sales_invoices.cancel');
+    });
+
+    Route::prefix('sales-returns')->group(function () {
+        Route::get('/', [SalesReturnController::class, 'index'])
+            ->middleware('permission:sales_returns.view');
+
+        Route::post('/', [SalesReturnController::class, 'store'])
+            ->middleware('permission:sales_returns.create');
+
+        Route::get('/{id}', [SalesReturnController::class, 'show'])
+            ->middleware('permission:sales_returns.view');
+
+            // This route to test later
+        Route::put('/{id}', [SalesReturnController::class, 'update'])
+            ->middleware('permission:sales_returns.edit');
+
+        Route::post('/{id}/approve', [SalesReturnController::class, 'approve'])
+            ->middleware('permission:sales_returns.approve');
+
+        Route::post('/{id}/post', [SalesReturnController::class, 'post'])
+            ->middleware('permission:sales_returns.post');
+
+        Route::post('/{id}/cancel', [SalesReturnController::class, 'cancel'])
+            ->middleware('permission:sales_returns.cancel');
     });
 
     Route::prefix('customer-payments')->group(function () {

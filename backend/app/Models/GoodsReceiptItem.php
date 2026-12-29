@@ -63,4 +63,9 @@ class GoodsReceiptItem extends Model
     {
         return $this->hasMany(PurchaseReturnItem::class);
     }
+
+    public function inventoryBatch()
+    {
+        return $this->hasOne(InventoryBatch::class);
+    }
 }

@@ -8,6 +8,7 @@ use App\Models\ChartOfAccount;
 use App\Models\FiscalYear;
 use App\Models\GoodsReceipt;
 use App\Models\GoodsReceiptItem;
+use App\Models\InventoryBatch;
 use App\Models\JournalEntry;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
@@ -876,6 +877,44 @@ class GoodsReceiptController extends Controller
 
                 $stockBalance->on_hand_quantity = $newBalance;
                 $stockBalance->save();
+
+                // 8.1. Create FIFO inventory batch.
+                $baseUnitCost = (float) $receiptItem->unit_cost
+                    / $grnConversionFactor;
+
+                if (InventoryBatch::where(
+                    'goods_receipt_item_id',
+                    $receiptItem->id
+                )->exists()) {
+                    abort(422, 'FIFO inventory batch already exists for this GRN item.');
+                }
+
+                $inventoryBatch = InventoryBatch::create([
+                    'warehouse_id' => $goodsReceipt->warehouse_id,
+                    'product_id' => $receiptItem->product_id,
+                    'goods_receipt_item_id' => $receiptItem->id,
+                    'received_quantity' => $baseQuantity,
+                    'remaining_quantity' => $baseQuantity,
+                    'unit_cost' => $baseUnitCost,
+                    'received_at' => $goodsReceipt->receipt_date,
+                ]);
+
+                $this->auditService->log(
+                    $inventoryBatch,
+                    'created',
+                    null,
+                    [
+                        'goods_receipt_item_id' => $receiptItem->id,
+                        'received_quantity' => $baseQuantity,
+                        'remaining_quantity' => $baseQuantity,
+                        'unit_cost' => $baseUnitCost,
+                    ],
+                    'FIFO inventory batch created through goods receipt posting.',
+                    ['goods_receipt_id' => $goodsReceipt->id],
+                    auth()->user(),
+                    $companyId,
+                    $branchId
+                );
 
                 $this->auditService->log(
                     $stockBalance,

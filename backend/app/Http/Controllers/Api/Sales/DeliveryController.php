@@ -3,13 +3,18 @@
 namespace App\Http\Controllers\Api\Sales;
 
 use App\Http\Controllers\Controller;
+use App\Models\ChartOfAccount;
 use App\Models\Delivery;
 use App\Models\DeliveryStatusHistory;
+use App\Models\InventoryBatch;
+use App\Models\InventoryBatchAllocation;
+use App\Models\JournalEntry;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderItem;
 use App\Models\StockBalance;
 use App\Models\StockMovement;
 use App\Models\StockReservation;
+use App\Services\Accounting\JournalEntryService;
 use App\Services\AuditService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,8 +23,9 @@ use Illuminate\Validation\ValidationException;
 class DeliveryController extends Controller
 {
     public function __construct(
-        protected AuditService $auditService
-    ){}
+        protected AuditService $auditService,
+        protected JournalEntryService $journalEntryService
+    ) {}
 
     public function index(Request $request)
     {
@@ -531,15 +537,20 @@ class DeliveryController extends Controller
         ]);
     }
 
-    public function dispatch(string $id)
+    public function dispatch(Request $request, string $id)
     {
+        $request->validate([
+            'entry_date' => ['nullable', 'date'],
+        ]);
+
         $companyId = auth()->user()
             ->branches()
             ->value('company_id');
 
         $delivery = DB::transaction(function () use (
             $id,
-            $companyId
+            $companyId,
+            $request
         ) {
             $delivery = Delivery::query()
                 ->whereHas('salesOrder.branch', function ($query) use ($companyId) {
@@ -579,6 +590,8 @@ class DeliveryController extends Controller
                 ]);
             }
 
+            $totalCogs = 0;
+
             foreach ($deliveryItems as $deliveryItem) {
 
                 $baseQuantity = (float) $deliveryItem->base_quantity;
@@ -602,6 +615,99 @@ class DeliveryController extends Controller
                 ) {
                     throw ValidationException::withMessages([
                         'stock' => "Insufficient reserved or physical stock for product {$deliveryItem->product_id}.",
+                    ]);
+                }
+
+                // Allocate stock from FIFO inventory batches.
+                $remainingToAllocate = $baseQuantity;
+
+                $fifoBatches = InventoryBatch::query()
+                    ->where('warehouse_id', $delivery->warehouse_id)
+                    ->where('product_id', $deliveryItem->product_id)
+                    ->where('remaining_quantity', '>', 0)
+                    ->orderBy('received_at')
+                    ->orderBy('created_at')
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($fifoBatches as $batch) {
+
+                    if ($remainingToAllocate <= 0) {
+                        break;
+                    }
+
+                    $availableQuantity = (float) $batch->remaining_quantity;
+
+                    $allocatedQuantity = min(
+                        $availableQuantity,
+                        $remainingToAllocate
+                    );
+
+                    if ($allocatedQuantity <= 0) {
+                        continue;
+                    }
+
+                    // Save original batch values for audit.
+                    $oldBatchValues = $batch->getAttributes();
+
+                    // Deduct allocated quantity from FIFO batch.
+                    $batch->remaining_quantity = round(
+                        $availableQuantity - $allocatedQuantity,
+                        8
+                    );
+
+                    $batch->save();
+
+                    // Record FIFO allocation against delivery item.
+                    $batchAllocation = InventoryBatchAllocation::create([
+                        'inventory_batch_id' => $batch->id,
+                        'delivery_item_id' => $deliveryItem->id,
+                        'allocated_quantity' => $allocatedQuantity,
+                        'returned_quantity' => 0,
+                        'unit_cost' => $batch->unit_cost,
+                    ]);
+
+                    $totalCogs += (
+                        $allocatedQuantity * (float) $batch->unit_cost
+                    );
+
+                    // Audit batch quantity update.
+                    $this->auditService->log(
+                        $batch,
+                        'updated',
+                        $oldBatchValues,
+                        $batch->getChanges(),
+                        'FIFO batch quantity consumed through delivery dispatch.',
+                        [],
+                        null,
+                        $companyId,
+                        $salesOrder->branch_id
+                    );
+
+                    // Audit allocation creation.
+                    $this->auditService->log(
+                        $batchAllocation,
+                        'created',
+                        null,
+                        $batchAllocation->getAttributes(),
+                        'FIFO inventory batch allocated to delivery item.',
+                        [],
+                        null,
+                        $companyId,
+                        $salesOrder->branch_id
+                    );
+
+                    $remainingToAllocate = round(
+                        $remainingToAllocate - $allocatedQuantity,
+                        8
+                    );
+                }
+
+                // Do not dispatch if FIFO batches cannot fulfill the quantity.
+                if ($remainingToAllocate > 0) {
+                    throw ValidationException::withMessages([
+                        'stock' => "Insufficient FIFO batch quantity for product {$deliveryItem->product_id}.",
                     ]);
                 }
 
@@ -733,6 +839,7 @@ class DeliveryController extends Controller
                 );
 
                 // Update sales order item delivered quantity
+                /** @var SalesOrderItem $orderItem */
                 $orderItem = SalesOrderItem::query()
                     ->where('id', $deliveryItem->sales_order_item_id)
                     ->lockForUpdate()
@@ -759,6 +866,16 @@ class DeliveryController extends Controller
                     $salesOrder->branch_id
                 );
             }
+
+            $totalCogs = round($totalCogs, 2);
+
+            $this->createDeliveryCogsJournalEntry(
+                $delivery,
+                $salesOrder,
+                $companyId,
+                $totalCogs,
+                entryDate: $request->input('entry_date')
+            );
 
             // Update Sales Order status
             $salesOrder->load('items');
@@ -844,6 +961,80 @@ class DeliveryController extends Controller
             'message' => 'Delivery dispatched successfully.',
             'data' => $delivery,
         ]);
+    }
+
+    private function createDeliveryCogsJournalEntry(
+        Delivery $delivery,
+        SalesOrder $salesOrder,
+        string $companyId,
+        float $totalCogs,
+        ?string $entryDate = null
+    ): JournalEntry {
+        $totalCogs = round($totalCogs, 2);
+
+        if ($totalCogs <= 0) {
+            throw ValidationException::withMessages([
+                'cogs' => 'Delivery COGS must be greater than zero.',
+            ]);
+        }
+
+        $accounts = ChartOfAccount::where('company_id', $companyId)
+            ->whereIn('code', ['5100', '1131'])
+            ->where('status', true)
+            ->get()
+            ->keyBy('code');
+
+        $cogsAccount = $accounts->get('5100');
+        $inventoryAccount = $accounts->get('1131');
+
+        if (!$cogsAccount || !$inventoryAccount) {
+            throw ValidationException::withMessages([
+                'accounts' => 'COGS or Inventory Control account is missing or inactive.',
+            ]);
+        }
+
+        if (
+            !$cogsAccount->is_postable ||
+            $cogsAccount->is_control_account ||
+            !$inventoryAccount->is_control_account ||
+            !$inventoryAccount->is_postable
+        ) {
+            throw ValidationException::withMessages([
+                'accounts' => 'COGS or Inventory Control account configuration is invalid.',
+            ]);
+        }
+
+        return $this->journalEntryService->createAndPost(
+            data: [
+                'branch_id' => $salesOrder->branch_id,
+                'reference_number' => $delivery->delivery_number,
+                'description' => 'Cost of goods sold through delivery dispatch.',
+                'lines' => [
+                    [
+                        'chart_of_account_id' => $cogsAccount->id,
+                        'description' => 'Cost of goods sold.',
+                        'debit' => $totalCogs,
+                        'credit' => 0,
+                    ],
+                    [
+                        'chart_of_account_id' => $inventoryAccount->id,
+                        'description' => 'Inventory cost released through delivery.',
+                        'debit' => 0,
+                        'credit' => $totalCogs,
+                    ],
+                ],
+            ],
+            companyId: $companyId,
+            source: $delivery,
+            actor: auth()->user(),
+            metadata: [
+                'delivery_id' => $delivery->id,
+                'delivery_number' => $delivery->delivery_number,
+                'sales_order_id' => $salesOrder->id,
+                'total_cogs' => $totalCogs,
+            ],
+            entryDate: $entryDate
+        );
     }
 
     public function deliver(

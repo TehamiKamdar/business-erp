@@ -53,4 +53,9 @@ class DeliveryItem extends Model
     {
         return $this->hasMany(SalesInvoiceItem::class);
     }
+
+    public function inventoryBatchAllocations()
+    {
+        return $this->hasMany(InventoryBatchAllocation::class);
+    }
 }

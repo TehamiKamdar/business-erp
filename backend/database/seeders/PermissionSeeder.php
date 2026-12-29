@@ -421,6 +421,10 @@ class PermissionSeeder extends Seeder
             'approve',
         ]);
 
+        $add('Sales', 'sales_returns', [
+            'post',
+        ]);
+
         /*
         |--------------------------------------------------------------------------
         | Financial Management

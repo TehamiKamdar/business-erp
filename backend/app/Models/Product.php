@@ -120,4 +120,9 @@ class Product extends Model
             'id'
         );
     }
+
+    public function inventoryBatches()
+    {
+        return $this->hasMany(InventoryBatch::class);
+    }
 }

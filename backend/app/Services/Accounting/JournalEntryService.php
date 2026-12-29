@@ -217,7 +217,7 @@ class JournalEntryService
             ]);
         });
     }
-
+    
     /**
      * Create and immediately post a system-generated journal entry.
      */
@@ -226,15 +226,20 @@ class JournalEntryService
         string $companyId,
         EloquentModel $source,
         ?EloquentModel $actor = null,
-        array $metadata = []
+        array $metadata = [],
+        ?string $entryDate = null
     ): JournalEntry {
+
         return DB::transaction(function () use (
             $data,
             $companyId,
             $source,
             $actor,
-            $metadata
+            $metadata,
+            $entryDate
         ) {
+
+            // Prevent duplicate journal entries for the same source.
             $existing = $this->findBySource($source, $companyId);
 
             if ($existing) {
@@ -243,30 +248,58 @@ class JournalEntryService
                 ]);
             }
 
-            // Lock fiscal year before generating the sequence number.
-            // This prevents concurrent transactions generating the same number.
-            $fiscalYear = FiscalYear::whereKey($data['fiscal_year_id'])
-                ->where('company_id', $companyId)
+            // Resolve entry date.
+            // Use supplied date or current date when null.
+            $resolvedEntryDate = Carbon::parse(
+                $entryDate ?? now()
+            )->toDateString();
+
+            // Find and lock the open fiscal year for this date.
+            $fiscalYear = FiscalYear::where('company_id', $companyId)
                 ->where('status', 'open')
+                ->where('start_date', '<=', $resolvedEntryDate)
+                ->where('end_date', '>=', $resolvedEntryDate)
                 ->lockForUpdate()
                 ->first();
 
             if (!$fiscalYear) {
                 throw ValidationException::withMessages([
-                    'fiscal_year_id' => 'Selected fiscal year is invalid or closed.',
+                    'fiscal_year_id' => 'No open fiscal year found for the journal entry date.',
                 ]);
             }
 
+            // Find and lock the open accounting period for this date.
+            $period = AccountingPeriod::where('fiscal_year_id', $fiscalYear->id)
+                ->where('status', 'open')
+                ->where('start_date', '<=', $resolvedEntryDate)
+                ->where('end_date', '>=', $resolvedEntryDate)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$period) {
+                throw ValidationException::withMessages([
+                    'accounting_period_id' => 'No open accounting period found for the journal entry date.',
+                ]);
+            }
+
+            // Automatically assign accounting dates and IDs.
+            $data['entry_date'] = $resolvedEntryDate;
+            $data['fiscal_year_id'] = $fiscalYear->id;
+            $data['accounting_period_id'] = $period->id;
+
+            // Generate entry number using resolved fiscal year and date.
             $data['entry_number'] = $data['entry_number']
                 ?? $this->generateEntryNumber(
                     $companyId,
-                    $data['entry_date'],
-                    $data['fiscal_year_id']
+                    $resolvedEntryDate,
+                    $fiscalYear->id
                 );
 
+            // Assign source document.
             $data['source_type'] = $source->getMorphClass();
             $data['source_id'] = $source->getKey();
 
+            // Create and post journal entry.
             return $this->createEntry(
                 data: $data,
                 companyId: $companyId,
