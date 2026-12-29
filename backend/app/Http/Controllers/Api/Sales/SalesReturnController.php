@@ -147,6 +147,9 @@ class SalesReturnController extends Controller
             'discount_amount' => $discountAmount,
             'tax_amount' => $taxAmount,
             'total_amount' => $totalAmount,
+            'applied_amount' => 0,
+            'refunded_amount' => 0,
+            'remaining_amount' => $totalAmount,
             'notes' => $salesReturn->notes,
             'created_by' => auth()->id(),
         ]);
@@ -1138,17 +1141,24 @@ class SalesReturnController extends Controller
             $invoiceOldValues = $salesInvoice->getAttributes();
             $oldInvoiceStatus = $salesInvoice->status;
 
-            $newBalance = round(
-                (float) $salesInvoice->balance_amount
-                - (float) $creditNote->total_amount,
-                2
+            $appliedAmount = min(
+                (float) $salesInvoice->balance_amount,
+                (float) $creditNote->total_amount
             );
 
-            if ($newBalance < -0.01) {
-                abort(422, 'Credit note exceeds the outstanding invoice balance.');
-            }
+            $creditNote->update([
+                'applied_amount' => $appliedAmount,
+                'refunded_amount' => 0,
+                'remaining_amount' => round(
+                    (float) $creditNote->total_amount - $appliedAmount,
+                    2
+                ),
+            ]);
 
-            $newBalance = max(0, $newBalance);
+            $newBalance = round(
+                (float) $salesInvoice->balance_amount - $appliedAmount,
+                2
+            );
 
             $newStatus = $newBalance <= 0
                 ? 'credited'

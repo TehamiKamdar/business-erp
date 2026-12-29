@@ -21,6 +21,9 @@ class SalesCreditNote extends Model
         'discount_amount',
         'tax_amount',
         'total_amount',
+        'applied_amount',
+        'refunded_amount',
+        'remaining_amount',
         'notes',
         'created_by',
         'posted_at',
@@ -34,6 +37,9 @@ class SalesCreditNote extends Model
             'discount_amount' => 'decimal:2',
             'tax_amount' => 'decimal:2',
             'total_amount' => 'decimal:2',
+            'applied_amount' => 'decimal:2',
+            'refunded_amount' => 'decimal:2',
+            'remaining_amount' => 'decimal:2',
             'posted_at' => 'datetime',
         ];
     }
