@@ -3,11 +3,9 @@
 namespace App\Http\Controllers\Api\Sales;
 
 use App\Http\Controllers\Controller;
-use App\Models\AccountingPeriod;
 use App\Models\ChartOfAccount;
 use App\Models\Delivery;
 use App\Models\DeliveryItem;
-use App\Models\FiscalYear;
 use App\Models\SalesInvoice;
 use App\Services\Accounting\JournalEntryService;
 use App\Services\AuditService;
@@ -1012,36 +1010,6 @@ class SalesInvoiceController extends Controller
 
             $invoiceDate = Carbon::parse($invoice->invoice_date);
 
-            // Find open fiscal year for invoice date
-            $fiscalYear = FiscalYear::query()
-                ->where('company_id', $companyId)
-                ->where('status', 'open')
-                ->whereDate('start_date', '<=', $invoiceDate)
-                ->whereDate('end_date', '>=', $invoiceDate)
-                ->lockForUpdate()
-                ->first();
-
-            if (!$fiscalYear) {
-                throw ValidationException::withMessages([
-                    'fiscal_year_id' => 'No open fiscal year exists for the invoice date.',
-                ]);
-            }
-
-            // Find open accounting period
-            $period = AccountingPeriod::query()
-                ->where('fiscal_year_id', $fiscalYear->id)
-                ->where('status', 'open')
-                ->whereDate('start_date', '<=', $invoiceDate)
-                ->whereDate('end_date', '>=', $invoiceDate)
-                ->lockForUpdate()
-                ->first();
-
-            if (!$period) {
-                throw ValidationException::withMessages([
-                    'accounting_period_id' => 'No open accounting period exists for the invoice date.',
-                ]);
-            }
-
             // Resolve required accounts
             $accounts = ChartOfAccount::query()
                 ->where('company_id', $companyId)
@@ -1126,9 +1094,6 @@ class SalesInvoiceController extends Controller
             $journalEntry = $this->journalEntryService->createAndPost(
                 data: [
                     'branch_id' => $invoice->branch_id,
-                    'fiscal_year_id' => $fiscalYear->id,
-                    'accounting_period_id' => $period->id,
-                    'entry_date' => $invoiceDate->toDateString(),
                     'reference_number' => $invoice->invoice_number,
                     'description' => 'Sales invoice posted - ' . $invoice->invoice_number,
                     'lines' => $lines,
@@ -1140,12 +1105,15 @@ class SalesInvoiceController extends Controller
                     'sales_invoice_id' => $invoice->id,
                     'invoice_number' => $invoice->invoice_number,
                     'customer_id' => $invoice->customer_id,
-                ]
+                ],
+                entryDate: $invoiceDate->toDateString()
             );
 
             // Update invoice status
             $invoice->update([
                 'status' => 'posted',
+                'paid_amount' => 0,
+                'balance_amount' => $total,
             ]);
 
             // Status history

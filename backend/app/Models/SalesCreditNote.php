@@ -67,4 +67,9 @@ class SalesCreditNote extends Model
     {
         return $this->belongsTo(User::class, 'created_by');
     }
+
+    public function customerRefunds()
+    {
+        return $this->hasMany(CustomerRefund::class);
+    }
 }

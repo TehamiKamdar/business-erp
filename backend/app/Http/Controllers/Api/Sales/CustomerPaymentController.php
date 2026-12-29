@@ -566,7 +566,7 @@ class CustomerPaymentController extends Controller
                 ->where('customer_id', $payment->customer_id)
                 ->where('branch_id', $payment->branch_id)
                 ->where('currency', $payment->currency)
-                ->whereIn('status', ['approved', 'partially_paid'])
+                ->whereIn('status', ['posted', 'partially_paid'])
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('id');

@@ -1134,6 +1134,58 @@ public function post(Request $request, string $id)
             entryDate: Carbon::parse($creditNote->credit_note_date)->toDateString()
         );
 
+        // Adjust original sales invoice balance through credit note.
+        $invoiceOldValues = $salesInvoice->getAttributes();
+        $oldInvoiceStatus = $salesInvoice->status;
+
+        $newBalance = round(
+            (float) $salesInvoice->balance_amount
+            - (float) $creditNote->total_amount,
+            2
+        );
+
+        if ($newBalance < -0.01) {
+            abort(422, 'Credit note exceeds the outstanding invoice balance.');
+        }
+
+        $newBalance = max(0, $newBalance);
+
+        $newStatus = $newBalance <= 0
+            ? 'credited'
+            : ((float) $salesInvoice->paid_amount > 0
+                ? 'partially_paid'
+                : 'posted');
+
+        $salesInvoice->update([
+            'balance_amount' => $newBalance,
+            'status' => $newStatus,
+        ]);
+
+        if ($oldInvoiceStatus !== $newStatus) {
+            $statusHistory = $salesInvoice->statusHistories()->create([
+                'old_status' => $oldInvoiceStatus,
+                'new_status' => $newStatus,
+                'changed_by' => auth()->id(),
+                'notes' => 'Invoice balance adjusted through sales credit note.',
+            ]);
+
+            $this->auditService->log(
+                $statusHistory,
+                'created',
+                [],
+                $statusHistory->getAttributes(),
+                'Sales invoice status changed through credit note.'
+            );
+        }
+
+        $this->auditService->log(
+            $salesInvoice,
+            'updated',
+            $invoiceOldValues,
+            $salesInvoice->getChanges(),
+            'Sales invoice balance adjusted through sales credit note.'
+        );
+
         // Reverse COGS when FIFO cost exists.
         if ($totalCogsReversal > 0) {
 
