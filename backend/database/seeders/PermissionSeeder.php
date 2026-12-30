@@ -99,6 +99,8 @@ class PermissionSeeder extends Seeder
             'archive',
             'restore',
             'export',
+            'toggle',
+            'set_main',
         ]);
 
         $add('Warehouse Management', 'warehouses', [
