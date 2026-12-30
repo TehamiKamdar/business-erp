@@ -430,6 +430,10 @@ class PermissionSeeder extends Seeder
             'post',
         ]);
 
+        $add('Sales', 'customer_ledger', [
+            'view',
+        ]);
+
         /*
         |--------------------------------------------------------------------------
         | Financial Management
