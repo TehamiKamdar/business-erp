@@ -76,4 +76,9 @@ class Customer extends Model
     {
         return $this->hasMany(SalesCreditNote::class);
     }
+
+    public function customerRefunds()
+    {
+        return $this->hasMany(CustomerRefund::class);
+    }
 }
