@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\Sales\CustomerPaymentController;
 use App\Http\Controllers\Api\Sales\CustomerPriceController;
+use App\Http\Controllers\Api\Sales\CustomerRefundController;
 use App\Http\Controllers\Api\Sales\SalesInvoiceController;
 use App\Http\Controllers\Api\Sales\SalesOrderController;
 use App\Http\Controllers\Api\Sales\SalesReturnController;
@@ -111,5 +112,22 @@ Route::middleware('active.branch')->group(function () {
 
         Route::post('/{paymentId}/cancel', [CustomerPaymentController::class, 'cancel'])
             ->middleware('permission:customer_payments.cancel');
+    });
+
+    Route::prefix('customer-refunds')->group(function () {
+        Route::get('/', [CustomerRefundController::class, 'index'])
+            ->middleware('permission:customer_refunds.view');
+
+        Route::post('/', [CustomerRefundController::class, 'store'])
+            ->middleware('permission:customer_refunds.create');
+
+        Route::get('/{id}', [CustomerRefundController::class, 'show'])
+            ->middleware('permission:customer_refunds.view');
+
+        Route::post('/{id}/post', [CustomerRefundController::class, 'post'])
+            ->middleware('permission:customer_refunds.post');
+
+        Route::post('/{id}/cancel', [CustomerRefundController::class, 'cancel'])
+            ->middleware('permission:customer_refunds.cancel');
     });
 });

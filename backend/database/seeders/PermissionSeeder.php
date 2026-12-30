@@ -396,7 +396,8 @@ class PermissionSeeder extends Seeder
             'sales_invoices',
             'customer_payments',
             'sales_returns',
-            'customer_prices'
+            'customer_prices',
+            'customer_refunds'
         ];
 
         foreach ($salesDocuments as $resource) {
@@ -422,6 +423,10 @@ class PermissionSeeder extends Seeder
         ]);
 
         $add('Sales', 'sales_returns', [
+            'post',
+        ]);
+
+        $add('Sales', 'customer_refunds', [
             'post',
         ]);
 
