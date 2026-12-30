@@ -125,15 +125,6 @@ class WarehouseController extends Controller
 
         $validated = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:255'],
-            'code' => [
-                'sometimes',
-                'required',
-                'string',
-                'max:255',
-                Rule::unique('warehouses', 'code')
-                    ->where('branch_id', $branch->id)
-                    ->ignore($warehouse->id),
-            ],
             'address' => ['sometimes', 'nullable', 'string'],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
         ]);
