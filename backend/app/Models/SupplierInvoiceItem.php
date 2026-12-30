@@ -54,4 +54,9 @@ class SupplierInvoiceItem extends Model
     {
         return $this->belongsTo(GoodsReceiptItem::class);
     }
+
+    public function supplierCreditNoteItems()
+    {
+        return $this->hasMany(SupplierCreditNoteItem::class);
+    }
 }

@@ -53,4 +53,9 @@ class PurchaseReturnItem extends Model
     {
         return $this->belongsTo(Unit::class);
     }
+
+    public function supplierCreditNoteItems()
+    {
+        return $this->hasMany(SupplierCreditNoteItem::class);
+    }
 }

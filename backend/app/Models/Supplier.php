@@ -63,4 +63,9 @@ class Supplier extends Model
     {
         return $this->hasMany(SupplierPayment::class);
     }
+
+    public function supplierCreditNotes()
+    {
+        return $this->hasMany(SupplierCreditNote::class);
+    }
 }

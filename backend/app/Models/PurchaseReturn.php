@@ -72,4 +72,9 @@ class PurchaseReturn extends Model
     {
         return $this->belongsTo(User::class, 'approved_by');
     }
+
+    public function supplierCreditNotes()
+    {
+        return $this->hasMany(SupplierCreditNote::class);
+    }
 }

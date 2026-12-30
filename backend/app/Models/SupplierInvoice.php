@@ -85,4 +85,9 @@ class SupplierInvoice extends Model
         return $this->hasMany(SupplierInvoiceStatusHistory::class)
             ->orderBy('created_at', 'desc');
     }
+
+    public function supplierCreditNotes()
+    {
+        return $this->hasMany(SupplierCreditNote::class);
+    }
 }

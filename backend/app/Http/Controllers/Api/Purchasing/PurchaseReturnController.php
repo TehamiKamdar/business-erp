@@ -3,21 +3,26 @@
 namespace App\Http\Controllers\Api\Purchasing;
 
 use App\Http\Controllers\Controller;
-use App\Models\AccountingPeriod;
 use App\Models\ChartOfAccount;
-use App\Models\FiscalYear;
 use App\Models\GoodsReceipt;
 use App\Models\GoodsReceiptItem;
+use App\Models\InventoryBatch;
 use App\Models\JournalEntry;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseReturn;
 use App\Models\PurchaseReturnItem;
 use App\Models\StockBalance;
 use App\Models\StockMovement;
+use App\Models\SupplierCreditNote;
+use App\Models\SupplierCreditNoteItem;
+use App\Models\SupplierInvoice;
+use App\Models\SupplierInvoiceItem;
 use App\Services\Accounting\JournalEntryService;
 use App\Services\AuditService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class PurchaseReturnController extends Controller
 {
@@ -30,6 +35,523 @@ class PurchaseReturnController extends Controller
     {
         return $request->attributes->get('currentBranch')
             ?? abort(403, 'Active branch context is missing.');
+    }
+
+    private function generateReturnNumber(
+        string $branchId,
+        string $returnDate
+    ): string {
+        $year = Carbon::parse($returnDate)->format('Y');
+
+        $prefix = "PRN-{$year}-";
+
+        $lastReturn = PurchaseReturn::query()
+            ->where('branch_id', $branchId)
+            ->where('return_number', 'like', $prefix . '%')
+            ->orderByDesc('return_number')
+            ->value('return_number');
+
+        $sequence = 1;
+
+        if (
+            $lastReturn &&
+            preg_match('/^PRN-\d{4}-(\d+)$/', $lastReturn, $matches)
+        ) {
+            $sequence = ((int) $matches[1]) + 1;
+        }
+
+        do {
+            $returnNumber = $prefix . str_pad(
+                (string) $sequence,
+                4,
+                '0',
+                STR_PAD_LEFT
+            );
+
+            $exists = PurchaseReturn::query()
+                ->where('branch_id', $branchId)
+                ->where('return_number', $returnNumber)
+                ->exists();
+
+            if ($exists) {
+                $sequence++;
+            }
+        } while ($exists);
+
+        return $returnNumber;
+    }
+
+    private function generateSupplierCreditNoteNumber(
+        string $branchId,
+        string $creditNoteDate
+    ): string {
+        $year = Carbon::parse($creditNoteDate)->format('Y');
+
+        $prefix = "SCN-{$year}-";
+
+        $lastCreditNote = SupplierCreditNote::query()
+            ->where('branch_id', $branchId)
+            ->where('credit_note_number', 'like', $prefix . '%')
+            ->orderByDesc('credit_note_number')
+            ->value('credit_note_number');
+
+        $sequence = 1;
+
+        if (
+            $lastCreditNote &&
+            preg_match('/^SCN-\d{4}-(\d+)$/', $lastCreditNote, $matches)
+        ) {
+            $sequence = ((int) $matches[1]) + 1;
+        }
+
+        do {
+            $creditNoteNumber = $prefix . str_pad(
+                (string) $sequence,
+                4,
+                '0',
+                STR_PAD_LEFT
+            );
+
+            $exists = SupplierCreditNote::query()
+                ->where('branch_id', $branchId)
+                ->where('credit_note_number', $creditNoteNumber)
+                ->exists();
+
+            if ($exists) {
+                $sequence++;
+            }
+        } while ($exists);
+
+        return $creditNoteNumber;
+    }
+
+    private function allocateReturnItemToInvoices(
+        PurchaseReturn $purchaseReturn,
+        PurchaseReturnItem $returnItem,
+        string $companyId
+    ): array {
+
+        // 1. Lock eligible supplier invoices.
+        $invoices = SupplierInvoice::query()
+            ->where('branch_id', $purchaseReturn->branch_id)
+            ->where('supplier_id', $purchaseReturn->supplier_id)
+            ->where('goods_receipt_id', $purchaseReturn->goods_receipt_id)
+            ->whereHas('supplier', function ($query) use ($companyId) {
+                $query->where('company_id', $companyId);
+            })
+            ->whereIn('status', [
+                'posted',
+                'partially_paid',
+                'paid',
+            ])
+            ->orderBy('invoice_date')
+            ->orderBy('created_at')
+            ->lockForUpdate()
+            ->get();
+
+        if ($invoices->isEmpty()) {
+            return [
+                'allocations' => [],
+                'uninvoiced_quantity' => (float) $returnItem->quantity,
+            ];
+        }
+
+        // 2. Lock invoice items in oldest invoice order.
+        $invoiceItems = collect();
+
+        foreach ($invoices as $invoice) {
+            $items = SupplierInvoiceItem::query()
+                ->where('supplier_invoice_id', $invoice->id)
+                ->where('goods_receipt_item_id', $returnItem->goods_receipt_item_id)
+                ->where('is_removed', false)
+                ->lockForUpdate()
+                ->get();
+
+            $invoiceItems = $invoiceItems->concat($items);
+        }
+
+        if ($invoiceItems->isEmpty()) {
+            return [
+                'allocations' => [],
+                'uninvoiced_quantity' => (float) $returnItem->quantity,
+            ];
+        }
+
+        // 3. Get quantities already credited.
+        $creditedQuantities = SupplierCreditNoteItem::query()
+            ->whereIn('supplier_invoice_item_id', $invoiceItems->pluck('id'))
+            ->selectRaw(
+                'supplier_invoice_item_id, SUM(quantity) as credited_quantity'
+            )
+            ->groupBy('supplier_invoice_item_id')
+            ->pluck('credited_quantity', 'supplier_invoice_item_id');
+
+        // 4. Allocate return quantity.
+        $remainingReturnQuantity = (float) $returnItem->quantity;
+        $allocations = [];
+
+        foreach ($invoiceItems as $invoiceItem) {
+
+            if ($remainingReturnQuantity <= 0.00000001) {
+                break;
+            }
+
+            $alreadyCredited = (float) (
+                $creditedQuantities[$invoiceItem->id] ?? 0
+            );
+
+            $remainingInvoiceQuantity =
+                (float) $invoiceItem->quantity - $alreadyCredited;
+
+            if ($remainingInvoiceQuantity <= 0.00000001) {
+                continue;
+            }
+
+            $allocatedQuantity = min(
+                $remainingReturnQuantity,
+                $remainingInvoiceQuantity
+            );
+
+            $allocations[] = [
+                'supplier_invoice' => $invoices->firstWhere(
+                    'id',
+                    $invoiceItem->supplier_invoice_id
+                ),
+                'supplier_invoice_item' => $invoiceItem,
+                'quantity' => $allocatedQuantity,
+                'purchase_return_item' => $returnItem,
+            ];
+
+            $remainingReturnQuantity -= $allocatedQuantity;
+        }
+
+        return [
+            'allocations' => $allocations,
+            'uninvoiced_quantity' => max(0, $remainingReturnQuantity),
+        ];
+    }
+
+    private function calculateCreditNoteItemAmounts(
+        SupplierInvoiceItem $invoiceItem,
+        float $quantity
+    ): array {
+
+        $invoiceQuantity = (float) $invoiceItem->quantity;
+
+        if ($invoiceQuantity <= 0 || $quantity <= 0) {
+            abort(422, 'Invalid supplier invoice item quantity.');
+        }
+
+        $ratio = $quantity / $invoiceQuantity;
+
+        $subtotal = round(
+            $quantity * (float) $invoiceItem->unit_cost,
+            2
+        );
+
+        $discountAmount = round(
+            (float) $invoiceItem->discount_amount * $ratio,
+            2
+        );
+
+        $taxAmount = round(
+            (float) $invoiceItem->tax_amount * $ratio,
+            2
+        );
+
+        $totalAmount = round(
+            $subtotal - $discountAmount + $taxAmount,
+            2
+        );
+
+        return [
+            'quantity' => $quantity,
+            'unit_cost' => $invoiceItem->unit_cost,
+            'subtotal' => $subtotal,
+            'discount_amount' => $discountAmount,
+            'tax_amount' => $taxAmount,
+            'total_amount' => $totalAmount,
+        ];
+    }
+
+    private function createSupplierCreditNote(
+        PurchaseReturn $purchaseReturn,
+        SupplierInvoice $supplierInvoice,
+        array $allocations
+    ): SupplierCreditNote {
+
+        if (empty($allocations)) {
+            abort(422, 'Supplier credit note requires at least one allocated item.');
+        }
+
+        // 1. Calculate credit note item amounts.
+        $preparedItems = [];
+
+        $subtotal = 0;
+        $discountTotal = 0;
+        $taxTotal = 0;
+        $totalAmount = 0;
+
+        foreach ($allocations as $allocation) {
+
+            $invoiceItem = $allocation['supplier_invoice_item'];
+            $returnItem = $allocation['purchase_return_item'];
+            $quantity = (float) $allocation['quantity'];
+
+            $amounts = $this->calculateCreditNoteItemAmounts(
+                $invoiceItem,
+                $quantity
+            );
+
+            $preparedItems[] = [
+                'purchase_return_item_id' => $returnItem->id,
+                'supplier_invoice_item_id' => $invoiceItem->id,
+                ...$amounts,
+            ];
+
+            $subtotal += $amounts['subtotal'];
+            $discountTotal += $amounts['discount_amount'];
+            $taxTotal += $amounts['tax_amount'];
+            $totalAmount += $amounts['total_amount'];
+        }
+
+        $subtotal = round($subtotal, 2);
+        $discountTotal = round($discountTotal, 2);
+        $taxTotal = round($taxTotal, 2);
+        $totalAmount = round($totalAmount, 2);
+
+        if ($totalAmount <= 0) {
+            abort(422, 'Supplier credit note amount must be greater than zero.');
+        }
+
+        // 2. Create supplier credit note.
+        $creditNote = SupplierCreditNote::create([
+            'supplier_id' => $supplierInvoice->supplier_id,
+            'supplier_invoice_id' => $supplierInvoice->id,
+            'purchase_return_id' => $purchaseReturn->id,
+            'branch_id' => $purchaseReturn->branch_id,
+
+            'credit_note_number' => $this->generateSupplierCreditNoteNumber(
+                $purchaseReturn->branch_id,
+                Carbon::parse($purchaseReturn->return_date)->toDateString()
+            ),
+
+            'credit_note_date' => $purchaseReturn->return_date,
+            'subtotal' => $subtotal,
+            'discount_amount' => $discountTotal,
+            'tax_amount' => $taxTotal,
+            'total_amount' => $totalAmount,
+
+            'applied_amount' => 0,
+            'refunded_amount' => 0,
+            'remaining_amount' => $totalAmount,
+
+            'status' => 'posted',
+            'notes' => 'Generated automatically from Purchase Return: '
+                . $purchaseReturn->return_number,
+
+            'created_by' => auth()->id(),
+            'posted_by' => auth()->id(),
+            'posted_at' => now(),
+        ]);
+
+        // 3. Create credit note items.
+        $creditNote->items()->createMany($preparedItems);
+
+        return $creditNote;
+    }
+
+    private function createSupplierCreditNoteJournalEntry(
+        SupplierCreditNote $creditNote,
+        string $companyId
+    ): JournalEntry {
+
+        $creditNote->loadMissing('items.purchaseReturnItem');
+
+        $accounts = ChartOfAccount::query()
+            ->where('company_id', $companyId)
+            ->whereIn('account_code', ['2111', '1140', '1131', '5290'])
+            ->where('status', true)
+            ->get()
+            ->keyBy('account_code');
+
+        foreach (['2111', '1140', '1131', '5290'] as $code) {
+            abort_unless(
+                $accounts->has($code),
+                422,
+                "Required account {$code} is missing or inactive."
+            );
+        }
+
+        $inventoryValue = 0;
+
+        foreach ($creditNote->items as $item) {
+            $returnItem = $item->purchaseReturnItem;
+
+            $inventoryValue += round(
+                (float) $item->quantity * (float) $returnItem->unit_cost,
+                2
+            );
+        }
+
+        $inventoryValue = round($inventoryValue, 2);
+
+        $creditNoteAmount = round((float) $creditNote->total_amount, 2);
+        $taxAmount = round((float) $creditNote->tax_amount, 2);
+
+        $netGoodsValue = round(
+            (float) $creditNote->subtotal
+            - (float) $creditNote->discount_amount,
+            2
+        );
+
+        $purchasePriceVariance = round(
+            $netGoodsValue - $inventoryValue,
+            2
+        );
+
+        $lines = [
+            [
+                'account_id' => $accounts['2111']->id,
+                'debit' => $creditNoteAmount,
+                'credit' => 0,
+                'description' => 'Supplier payable reduced through credit note.',
+            ],
+            [
+                'account_id' => $accounts['1131']->id,
+                'debit' => 0,
+                'credit' => $inventoryValue,
+                'description' => 'Inventory returned to supplier.',
+            ],
+        ];
+
+        if ($taxAmount > 0) {
+            $lines[] = [
+                'account_id' => $accounts['1140']->id,
+                'debit' => 0,
+                'credit' => $taxAmount,
+                'description' => 'Input tax reversed on supplier return.',
+            ];
+        }
+
+        if ($purchasePriceVariance > 0) {
+            $lines[] = [
+                'account_id' => $accounts['5290']->id,
+                'debit' => 0,
+                'credit' => $purchasePriceVariance,
+                'description' => 'Purchase price variance reversal.',
+            ];
+        } elseif ($purchasePriceVariance < 0) {
+            $lines[] = [
+                'account_id' => $accounts['5290']->id,
+                'debit' => abs($purchasePriceVariance),
+                'credit' => 0,
+                'description' => 'Purchase price variance reversal.',
+            ];
+        }
+
+        return $this->journalEntryService->createAndPost(
+            data: [
+                'branch_id' => $creditNote->branch_id,
+                'reference_number' => $creditNote->credit_note_number,
+                'description' => 'Supplier credit note - ' . $creditNote->credit_note_number,
+                'lines' => $lines,
+            ],
+            companyId: $companyId,
+            source: $creditNote,
+            actor: auth()->user(),
+            metadata: [
+                'supplier_credit_note_id' => $creditNote->id,
+                'purchase_return_id' => $creditNote->purchase_return_id,
+                'supplier_invoice_id' => $creditNote->supplier_invoice_id,
+            ],
+            entryDate: Carbon::parse($creditNote->credit_note_date)->toDateString()
+        );
+    }
+
+    private function deductPurchaseReturnFifo(
+        PurchaseReturn $purchaseReturn,
+        PurchaseReturnItem $returnItem,
+        string $companyId,
+        string $branchId
+    ): float {
+
+        $remainingToDeduct = (float) $returnItem->base_quantity;
+        $totalInventoryCost = 0;
+
+        $fifoBatches = InventoryBatch::query()
+            ->where('warehouse_id', $purchaseReturn->warehouse_id)
+            ->where('product_id', $returnItem->product_id)
+            ->where('remaining_quantity', '>', 0)
+            ->orderBy('received_at')
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($fifoBatches as $batch) {
+
+            if ($remainingToDeduct <= 0) {
+                break;
+            }
+
+            $availableQuantity = (float) $batch->remaining_quantity;
+
+            $deductedQuantity = min(
+                $availableQuantity,
+                $remainingToDeduct
+            );
+
+            if ($deductedQuantity <= 0) {
+                continue;
+            }
+            
+            $oldBatchValues = $batch->getAttributes();
+
+            $batch->remaining_quantity = round(
+                $availableQuantity - $deductedQuantity,
+                8
+            );
+
+            $batch->save();
+
+            $batchCost = round(
+                $deductedQuantity * (float) $batch->unit_cost,
+                2
+            );
+
+            $totalInventoryCost += $batchCost;
+
+            $this->auditService->log(
+                $batch,
+                'updated',
+                $oldBatchValues,
+                $batch->getChanges(),
+                'FIFO batch quantity deducted through purchase return.',
+                [
+                    'purchase_return_id' => $purchaseReturn->id,
+                    'purchase_return_item_id' => $returnItem->id,
+                    'deducted_quantity' => $deductedQuantity,
+                    'deducted_cost' => $batchCost,
+                ],
+                auth()->user(),
+                $companyId,
+                $branchId
+            );
+
+            $remainingToDeduct = round(
+                $remainingToDeduct - $deductedQuantity,
+                8
+            );
+        }
+
+        if ($remainingToDeduct > 0.00000001) {
+            throw ValidationException::withMessages([
+                'stock' => "Insufficient FIFO batch quantity for product {$returnItem->product_id}.",
+            ]);
+        }
+
+        return round($totalInventoryCost, 2);
     }
 
     public function index(Request $request)
@@ -109,11 +631,6 @@ class PurchaseReturnController extends Controller
                 'uuid',
                 'exists:goods_receipts,id',
             ],
-            'return_number' => [
-                'required',
-                'string',
-                'max:255',
-            ],
             'return_date' => [
                 'required',
                 'date',
@@ -185,25 +702,16 @@ class PurchaseReturnController extends Controller
                 ->get()
                 ->keyBy('id');
 
-            // 4. Validate return number.
-            $numberExists = PurchaseReturn::where(
-                'warehouse_id',
-                $goodsReceipt->warehouse_id
-            )
-                ->where('return_number', $validated['return_number'])
-                ->exists();
-
-            if ($numberExists) {
-                abort(422, 'This return number already exists for this warehouse.');
-            }
-
-            // 5. Create draft purchase return.
+            // 4. Create draft purchase return.
             $purchaseReturn = PurchaseReturn::create([
                 'supplier_id' => $purchaseOrder->supplier_id,
                 'branch_id' => $branch->id,
                 'warehouse_id' => $goodsReceipt->warehouse_id,
                 'goods_receipt_id' => $goodsReceipt->id,
-                'return_number' => $validated['return_number'],
+                'return_number' => $this->generateReturnNumber(
+                    $branch->id,
+                    $validated['return_date']
+                ),
                 'return_date' => $validated['return_date'],
                 'status' => 'draft',
                 'reason' => $validated['reason'] ?? null,
@@ -215,7 +723,7 @@ class PurchaseReturnController extends Controller
             $totalAmount = 0;
             $preparedItems = [];
 
-            // 6. Process return items.
+            // 5. Process return items.
             foreach ($validated['items'] as $item) {
 
                 $receiptItem = $receiptItems->get(
@@ -233,7 +741,7 @@ class PurchaseReturnController extends Controller
                     abort(422, 'Invalid conversion factor found in GRN item.');
                 }
 
-                // 7. Calculate previously reserved and posted returns.
+                // 6. Calculate previously reserved and posted returns.
                 $previouslyReturnedQuantity = (float) PurchaseReturnItem::where(
                     'goods_receipt_item_id',
                     $receiptItem->id
@@ -258,7 +766,7 @@ class PurchaseReturnController extends Controller
                     );
                 }
 
-                // 8. Calculate base quantity and amount.
+                // 7. Calculate base quantity and amount.
                 $baseQuantity = $quantity * $conversionFactor;
 
                 $unitCost = (float) $receiptItem->unit_cost;
@@ -285,7 +793,7 @@ class PurchaseReturnController extends Controller
                 $totalAmount += $itemTotal;
             }
 
-            // 9. Save return items.
+            // 8. Save return items.
             $purchaseReturn->items()->createMany(
                 array_map(function ($item) {
                     unset($item['purchase_return_id']);
@@ -293,11 +801,11 @@ class PurchaseReturnController extends Controller
                 }, $preparedItems)
             );
 
-            // 10. Update return total.
+            // 9. Update return total.
             $purchaseReturn->total_amount = round($totalAmount, 2);
             $purchaseReturn->save();
 
-            // 11. Audit purchase return.
+            // 10. Audit purchase return.
             $this->auditService->log(
                 $purchaseReturn,
                 'created',
@@ -315,7 +823,7 @@ class PurchaseReturnController extends Controller
                 $branch->id
             );
 
-            // 12. Audit return items.
+            // 11. Audit return items.
             foreach ($purchaseReturn->items as $returnItem) {
                 $this->auditService->log(
                     $returnItem,
@@ -383,11 +891,6 @@ class PurchaseReturnController extends Controller
         $companyId = $branch->company_id;
 
         $validated = $request->validate([
-            'return_number' => [
-                'required',
-                'string',
-                'max:255',
-            ],
             'return_date' => [
                 'required',
                 'date',
@@ -456,19 +959,6 @@ class PurchaseReturnController extends Controller
 
             if ($goodsReceipt->status !== 'posted') {
                 abort(422, 'Purchase return requires a posted goods receipt.');
-            }
-
-            // 3. Validate return number uniqueness.
-            $numberExists = PurchaseReturn::where(
-                'warehouse_id',
-                $purchaseReturn->warehouse_id
-            )
-                ->where('return_number', $validated['return_number'])
-                ->where('id', '!=', $purchaseReturn->id)
-                ->exists();
-
-            if ($numberExists) {
-                abort(422, 'This return number already exists for this warehouse.');
             }
 
             // 4. Lock original GRN items.
@@ -566,7 +1056,6 @@ class PurchaseReturnController extends Controller
             }
 
             // 7. Update return header.
-            $purchaseReturn->return_number = $validated['return_number'];
             $purchaseReturn->return_date = $validated['return_date'];
             $purchaseReturn->reason = $validated['reason'] ?? null;
             $purchaseReturn->notes = $validated['notes'] ?? null;
@@ -885,6 +1374,38 @@ class PurchaseReturnController extends Controller
                 }
             }
 
+            // 5.1 Allocate returned quantities to supplier invoices.
+            $creditNoteAllocationsByInvoice = [];
+            $uninvoicedReturnQuantityByItem = [];
+
+            foreach ($returnItems as $returnItem) {
+
+                $allocationResult = $this->allocateReturnItemToInvoices(
+                    $purchaseReturn,
+                    $returnItem,
+                    $companyId
+                );
+
+                foreach ($allocationResult['allocations'] as $allocation) {
+
+                    $invoice = $allocation['supplier_invoice'];
+
+                    $creditNoteAllocationsByInvoice[$invoice->id]['supplier_invoice']
+                        = $invoice;
+
+                    $creditNoteAllocationsByInvoice[$invoice->id]['allocations'][] = [
+                        'purchase_return_item' => $returnItem,
+                        'supplier_invoice_item' => $allocation['supplier_invoice_item'],
+                        'quantity' => $allocation['quantity'],
+                    ];
+                }
+
+                $uninvoicedReturnQuantityByItem[$returnItem->id] =
+                    (float) $allocationResult['uninvoiced_quantity'];
+            }
+
+            $fifoInventoryCostByReturnItem = [];
+
             // 6. Process stock deduction.
             foreach ($returnItems as $item) {
 
@@ -921,6 +1442,14 @@ class PurchaseReturnController extends Controller
                         "Insufficient available stock for product ID: {$item->product_id}. Available quantity: {$availableQuantity}"
                     );
                 }
+
+                $fifoInventoryCostByReturnItem[$item->id] =
+                    $this->deductPurchaseReturnFifo(
+                        $purchaseReturn,
+                        $item,
+                        $companyId,
+                        $branchId
+                    );
 
                 $newBalance = $oldBalance - $baseQuantity;
 
@@ -992,10 +1521,83 @@ class PurchaseReturnController extends Controller
                 );
             }
 
+            // 8.1 Calculate uninvoiced return value using actual FIFO cost.
+            $uninvoicedReturnValue = 0;
+
+            foreach ($returnItems as $returnItem) {
+
+                $uninvoicedQuantity =
+                    $uninvoicedReturnQuantityByItem[$returnItem->id] ?? 0;
+
+                if ($uninvoicedQuantity <= 0) {
+                    continue;
+                }
+
+                $fifoInventoryCost =
+                    $fifoInventoryCostByReturnItem[$returnItem->id] ?? 0;
+
+                $returnQuantity = (float) $returnItem->quantity;
+
+                if ($returnQuantity <= 0) {
+                    abort(422, 'Invalid purchase return quantity.');
+                }
+
+                $uninvoicedRatio = $uninvoicedQuantity / $returnQuantity;
+
+                $uninvoicedReturnValue += round(
+                    $fifoInventoryCost * $uninvoicedRatio,
+                    2
+                );
+            }
+
+            $uninvoicedReturnValue = round($uninvoicedReturnValue, 2);
+
+            // 9. Create supplier credit notes.
+            $createdCreditNotes = [];
+
+            foreach ($creditNoteAllocationsByInvoice as $invoiceData) {
+
+                $creditNote = $this->createSupplierCreditNote(
+                    $purchaseReturn,
+                    $invoiceData['supplier_invoice'],
+                    $invoiceData['allocations']
+                );
+
+                // Generate and post the accounting entry.
+                $creditNoteJournalEntry = $this->createSupplierCreditNoteJournalEntry(
+                    $creditNote,
+                    $companyId
+                );
+
+                // Link journal entry with supplier credit note.
+                $creditNote->update([
+                    'journal_entry_id' => $creditNoteJournalEntry->id,
+                ]);
+
+                $createdCreditNotes[] = $creditNote;
+
+                $this->auditService->log(
+                    $creditNote,
+                    'created',
+                    null,
+                    $creditNote->getAttributes(),
+                    'Supplier credit note generated automatically from purchase return.',
+                    [
+                        'purchase_return_id' => $purchaseReturn->id,
+                        'supplier_invoice_id' => $creditNote->supplier_invoice_id,
+                        'items_count' => count($invoiceData['allocations']),
+                        'total_amount' => $creditNote->total_amount,
+                    ],
+                    auth()->user(),
+                    $companyId,
+                    $branchId
+                );
+            }
+
             // 9. Create journal entry.
             $journalEntry = $this->createPurchaseReturnJournalEntry(
                 $purchaseReturn,
-                $returnItems,
+                $uninvoicedReturnValue,
                 $companyId
             );
 
@@ -1021,7 +1623,7 @@ class PurchaseReturnController extends Controller
                 'Purchase return posted and stock updated.',
                 [
                     'goods_receipt_id' => $goodsReceipt->id,
-                    'journal_entry_id' => $journalEntry->id,
+                    'journal_entry_id' => $journalEntry?->id,
                     'items_count' => $returnItems->count(),
                     'total_amount' => $purchaseReturn->total_amount,
                 ],
@@ -1042,49 +1644,39 @@ class PurchaseReturnController extends Controller
                     'items.product',
                     'items.unit',
                     'items.goodsReceiptItem',
+                    'supplierCreditNotes.items',
+                    'supplierCreditNotes.supplierInvoice',
+                    'supplierCreditNotes.journalEntry',
                 ]),
-                'journal_entry_id' => $journalEntry->id,
+                'journal_entry_id' => $journalEntry?->id,
+                'supplier_credit_notes' => collect($createdCreditNotes)->map(function ($creditNote) {
+                    return [
+                        'id' => $creditNote->id,
+                        'credit_note_number' => $creditNote->credit_note_number,
+                        'supplier_invoice_id' => $creditNote->supplier_invoice_id,
+                        'total_amount' => $creditNote->total_amount,
+                        'journal_entry_id' => $creditNote->journal_entry_id,
+                        'remaining_amount' => $creditNote->remaining_amount,
+                        'status' => $creditNote->status,
+                    ];
+                })->values(),
             ]);
         });
     }
 
     private function createPurchaseReturnJournalEntry(
         PurchaseReturn $purchaseReturn,
-        $returnItems,
+        float $uninvoicedReturnValue,
         string $companyId
-    ): JournalEntry {
+    ): ?JournalEntry {
 
-        $returnDate = \Carbon\Carbon::parse(
-            $purchaseReturn->return_date
-        )->toDateString();
+        $uninvoicedReturnValue = round($uninvoicedReturnValue, 2);
 
-        // 1. Find open fiscal year.
-        $fiscalYear = FiscalYear::where('company_id', $companyId)
-            ->where('status', 'open')
-            ->where('start_date', '<=', $returnDate)
-            ->where('end_date', '>=', $returnDate)
-            ->first();
+        // No uninvoiced quantity means no GRNI journal entry.
+        if ($uninvoicedReturnValue <= 0) {
+            return null;
+        }
 
-        abort_unless(
-            $fiscalYear !== null,
-            422,
-            'No open fiscal year found for this purchase return date.'
-        );
-
-        // 2. Find open accounting period.
-        $period = AccountingPeriod::where('fiscal_year_id', $fiscalYear->id)
-            ->where('status', 'open')
-            ->where('start_date', '<=', $returnDate)
-            ->where('end_date', '>=', $returnDate)
-            ->first();
-
-        abort_unless(
-            $period !== null,
-            422,
-            'No open accounting period found for this purchase return date.'
-        );
-
-        // 3. Find system control accounts.
         $accounts = ChartOfAccount::where('company_id', $companyId)
             ->whereIn('account_code', ['1131', '2160'])
             ->where('status', true)
@@ -1098,45 +1690,27 @@ class PurchaseReturnController extends Controller
             'Inventory Control or GRNI account is missing or inactive.'
         );
 
-        // 4. Calculate return value.
-        $totalReturnValue = 0;
+        $returnDate = Carbon::parse(
+            $purchaseReturn->return_date
+        )->toDateString();
 
-        foreach ($returnItems as $item) {
-            $totalReturnValue += round(
-                (float) $item->quantity * (float) $item->unit_cost,
-                2
-            );
-        }
-
-        $totalReturnValue = round($totalReturnValue, 2);
-
-        abort_if(
-            $totalReturnValue <= 0,
-            422,
-            'Purchase return value must be greater than zero.'
-        );
-
-        // 5. Create accounting entry.
         return $this->journalEntryService->createAndPost(
             data: [
                 'branch_id' => $purchaseReturn->branch_id,
-                'fiscal_year_id' => $fiscalYear->id,
-                'accounting_period_id' => $period->id,
-                'entry_date' => $returnDate,
                 'reference_number' => $purchaseReturn->return_number,
-                'description' => 'Inventory returned to supplier through purchase return.',
+                'description' => 'Uninvoiced inventory returned to supplier.',
                 'lines' => [
                     [
                         'chart_of_account_id' => $accounts->get('2160')->id,
-                        'description' => 'GRNI reduction against purchase return.',
-                        'debit' => $totalReturnValue,
+                        'description' => 'GRNI reduction against uninvoiced purchase return.',
+                        'debit' => $uninvoicedReturnValue,
                         'credit' => 0,
                     ],
                     [
                         'chart_of_account_id' => $accounts->get('1131')->id,
                         'description' => 'Inventory reduction against purchase return.',
                         'debit' => 0,
-                        'credit' => $totalReturnValue,
+                        'credit' => $uninvoicedReturnValue,
                     ],
                 ],
             ],
@@ -1147,7 +1721,9 @@ class PurchaseReturnController extends Controller
                 'purchase_return_id' => $purchaseReturn->id,
                 'goods_receipt_id' => $purchaseReturn->goods_receipt_id,
                 'warehouse_id' => $purchaseReturn->warehouse_id,
-            ]
+                'uninvoiced_return_value' => $uninvoicedReturnValue,
+            ],
+            entryDate: $returnDate
         );
     }
 
