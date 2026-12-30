@@ -26,6 +26,29 @@ class StockAdjustmentController extends Controller
         return $branch;
     }
 
+    private function generateAdjustmentNumber(string $warehouseId): string
+    {
+        $year = now()->format('Y');
+        $prefix = "ADJ-{$year}-";
+
+        $lastNumber = StockAdjustment::query()
+            ->where('warehouse_id', $warehouseId)
+            ->where('adjustment_number', 'like', $prefix . '%')
+            ->orderByDesc('adjustment_number')
+            ->value('adjustment_number');
+
+        $lastSequence = $lastNumber
+            ? (int) substr($lastNumber, strlen($prefix))
+            : 0;
+
+        return $prefix . str_pad(
+            $lastSequence + 1,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
+    }
+
     public function index(Request $request)
     {
         $branch = $this->activeBranch($request);
@@ -70,7 +93,6 @@ class StockAdjustmentController extends Controller
 
         $validated = $request->validate([
             'warehouse_id' => ['required', 'uuid'],
-            'adjustment_number' => ['required', 'string', 'max:255'],
             'reason' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string'],
 
@@ -86,17 +108,13 @@ class StockAdjustmentController extends Controller
                 ->lockForUpdate()
                 ->findOrFail($validated['warehouse_id']);
 
-            $exists = StockAdjustment::where('warehouse_id', $warehouse->id)
-                ->where('adjustment_number', $validated['adjustment_number'])
-                ->exists();
-
-            if ($exists) {
-                abort(422, 'Adjustment number already exists for this warehouse.');
-            }
+            $adjustmentNumber = $this->generateAdjustmentNumber(
+                $warehouse->id
+            );
 
             $adjustment = StockAdjustment::create([
                 'warehouse_id' => $warehouse->id,
-                'adjustment_number' => $validated['adjustment_number'],
+                'adjustment_number' => $adjustmentNumber,
                 'reason' => $validated['reason'] ?? null,
                 'status' => 'draft',
                 'notes' => $validated['notes'] ?? null,
@@ -175,7 +193,6 @@ class StockAdjustmentController extends Controller
         $branch = $this->activeBranch($request);
         
         $validated = $request->validate([
-            'adjustment_number' => ['sometimes', 'required', 'string', 'max:255'],
             'reason' => ['sometimes', 'nullable', 'string', 'max:255'],
             'notes' => ['sometimes', 'nullable', 'string'],
 
@@ -214,20 +231,6 @@ class StockAdjustmentController extends Controller
                 'reason' => $adjustment->reason,
                 'notes' => $adjustment->notes,
             ];
-
-            if (isset($validated['adjustment_number'])) {
-
-                $exists = StockAdjustment::where('warehouse_id', $warehouse->id)
-                    ->where('adjustment_number', $validated['adjustment_number'])
-                    ->where('id', '!=', $adjustment->id)
-                    ->exists();
-
-                if ($exists) {
-                    abort(422, 'Adjustment number already exists for this warehouse.');
-                }
-
-                $adjustment->adjustment_number = $validated['adjustment_number'];
-            }
 
             if (array_key_exists('reason', $validated)) {
                 $adjustment->reason = $validated['reason'];
@@ -292,7 +295,7 @@ class StockAdjustmentController extends Controller
                         if (array_key_exists('notes', $item)) {
                             $existingItem->notes = $item['notes'];
                         }
-
+                        
                         $existingItem->save();
 
                         $newValues = [
@@ -563,6 +566,14 @@ class StockAdjustmentController extends Controller
                 | Update Stock Balance
                 |--------------------------------------------------------------------------
                 */
+                $reservedQuantity = (float) $stockBalance->reserved_quantity;
+
+                if (round($countedQuantity, 8) < round($reservedQuantity, 8)) {
+                    abort(
+                        422,
+                        "Counted quantity cannot be less than reserved quantity for product: {$item->product->name}. Please resolve existing reservations first."
+                    );
+                }
 
                 $stockBalance->on_hand_quantity = $countedQuantity;
                 $stockBalance->save();

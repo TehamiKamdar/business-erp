@@ -3,14 +3,15 @@
 namespace App\Http\Controllers\Api\Purchasing;
 
 use App\Http\Controllers\Controller;
+use App\Models\Product;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseRequest;
-use App\Models\Product;
 use App\Models\Unit;
+use App\Services\AuditService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
-use App\Services\AuditService;
 
 class PurchaseOrderController extends Controller
 {
@@ -56,6 +57,32 @@ class PurchaseOrderController extends Controller
                 );
             }
         }
+    }
+
+    private function generateOrderNumber(
+        string $branchId,
+        string $orderDate
+    ): string {
+        $year = Carbon::parse($orderDate)->format('Y');
+
+        $prefix = "PO-{$year}-";
+
+        $lastNumber = PurchaseOrder::query()
+            ->where('branch_id', $branchId)
+            ->where('order_number', 'like', $prefix . '%')
+            ->orderByDesc('order_number')
+            ->value('order_number');
+
+        $lastSequence = $lastNumber
+            ? (int) substr($lastNumber, strlen($prefix))
+            : 0;
+
+        return $prefix . str_pad(
+            $lastSequence + 1,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
     }
 
     public function index(Request $request)
@@ -125,18 +152,10 @@ class PurchaseOrderController extends Controller
                 'uuid',
                 'exists:purchase_requests,id',
             ],
-
-            'order_number' => [
-                'required',
-                'string',
-                'max:255',
-            ],
-
-            'order_date' => ['required', 'date'],
             'expected_date' => [
                 'nullable',
                 'date',
-                'after_or_equal:order_date',
+                'after_or_equal:today',
             ],
 
             'currency' => ['nullable', 'string', 'size:3'],
@@ -175,6 +194,19 @@ class PurchaseOrderController extends Controller
             $branch,
             $companyId
         ) {
+            // Lock branch to serialize PO numbering.
+            DB::table('branches')
+                ->where('id', $branch->id)
+                ->lockForUpdate()
+                ->first();
+
+            $orderDate = now()->toDateString();
+
+            $orderNumber = $this->generateOrderNumber(
+                $branch->id,
+                $orderDate
+            );
+
             $purchaseRequest = null;
 
             if (!empty($validated['purchase_request_id'])) {
@@ -329,8 +361,8 @@ class PurchaseOrderController extends Controller
                 'warehouse_id' => $validated['warehouse_id'],
                 'purchase_request_id' => $purchaseRequest?->id,
 
-                'order_number' => $validated['order_number'],
-                'order_date' => $validated['order_date'],
+                'order_number' => $orderNumber,
+                'order_date' => $orderDate,
                 'expected_date' => $validated['expected_date'] ?? null,
 
                 'status' => 'draft',
@@ -449,18 +481,6 @@ class PurchaseOrderController extends Controller
                 'uuid',
                 'exists:purchase_requests,id',
             ],
-
-            'order_number' => [
-                'sometimes',
-                'required',
-                'string',
-                'max:255',
-                Rule::unique('purchase_orders', 'order_number')
-                    ->where('branch_id', $branch->id)
-                    ->ignore($purchaseOrder->id),
-            ],
-
-            'order_date' => ['sometimes', 'required', 'date'],
             'expected_date' => [
                 'nullable',
                 'date',
@@ -585,9 +605,7 @@ class PurchaseOrderController extends Controller
                 'branch_id' => $branch->id,
                 'warehouse_id' => $warehouseId,
                 'purchase_request_id' => $purchaseRequestId,
-
-                'order_number' => $validated['order_number'] ?? $purchaseOrder->order_number,
-                'order_date' => $validated['order_date'] ?? $purchaseOrder->order_date,
+                
                 'expected_date' => $validated['expected_date'] ?? $purchaseOrder->expected_date,
                 'currency' => $validated['currency'] ?? $purchaseOrder->currency,
                 'notes' => $validated['notes'] ?? $purchaseOrder->notes,

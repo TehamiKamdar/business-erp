@@ -3,11 +3,13 @@
 namespace App\Http\Controllers\Api\Purchasing;
 
 use App\Http\Controllers\Controller;
+use App\Models\Branch;
 use App\Models\Product;
 use App\Models\PurchaseRequest;
 use App\Models\Unit;
 use App\Models\Warehouse;
 use App\Services\AuditService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -49,6 +51,32 @@ class PurchaseRequestController extends Controller
                 );
             }
         }
+    }
+
+    private function generateRequestNumber(
+        string $branchId,
+        string $requestDate
+    ): string {
+        $year = Carbon::parse($requestDate)->format('Y');
+
+        $prefix = "PRQ-{$year}-";
+
+        $lastNumber = PurchaseRequest::query()
+            ->where('branch_id', $branchId)
+            ->where('request_number', 'like', $prefix . '%')
+            ->orderByDesc('request_number')
+            ->value('request_number');
+
+        $lastSequence = $lastNumber
+            ? (int) substr($lastNumber, strlen($prefix))
+            : 0;
+
+        return $prefix . str_pad(
+            $lastSequence + 1,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
     }
 
     public function index(Request $request)
@@ -96,12 +124,6 @@ class PurchaseRequestController extends Controller
         $validated = $request->validate([
             'warehouse_id' => ['nullable', 'uuid', 'exists:warehouses,id'],
 
-            'request_number' => [
-                'required',
-                'string',
-                'max:255',
-            ],
-
             'required_date' => ['nullable', 'date', 'after_or_equal:request_date'],
 
             'priority' => [
@@ -144,11 +166,23 @@ class PurchaseRequestController extends Controller
             $validated,
             $branch
         ) {
+            // Serialize PRQ numbering within this branch.
+            Branch::whereKey($branch->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+                
+            $requestDate = now()->toDateString();
+
+            $requestNumber = $this->generateRequestNumber(
+                $branch->id,
+                $requestDate
+            );
+
             $purchaseRequest = PurchaseRequest::create([
                 'branch_id' => $branch->id,
                 'warehouse_id' => $validated['warehouse_id'] ?? null,
-                'request_number' => $validated['request_number'],
-                'request_date' => $validated['request_date'] ?? now(),
+                'request_number' => $requestNumber,
+                'request_date' => $requestDate,
                 'required_date' => $validated['required_date'] ?? null,
                 'priority' => $validated['priority'],
                 'status' => 'draft',
@@ -232,18 +266,6 @@ class PurchaseRequestController extends Controller
 
         $validated = $request->validate([
             'warehouse_id' => ['sometimes', 'nullable', 'uuid', 'exists:warehouses,id'],
-
-            'request_number' => [
-                'sometimes',
-                'required',
-                'string',
-                'max:255',
-                Rule::unique('purchase_requests', 'request_number')
-                    ->where('branch_id', $branch->id)
-                    ->ignore($purchaseRequest->id),
-            ],
-
-            'request_date' => ['sometimes', 'required', 'date'],
             'required_date' => ['sometimes', 'nullable', 'date'],
             'priority' => [
                 'sometimes',

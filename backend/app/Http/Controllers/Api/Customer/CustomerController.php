@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Services\AuditService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class CustomerController extends Controller
@@ -19,6 +20,29 @@ class CustomerController extends Controller
     {
         return $request->attributes->get('currentBranch')
             ?? abort(403, 'Active branch context is missing.');
+    }
+
+    private function generateCustomerCode(string $companyId): string
+    {
+        $year = now()->format('Y');
+        $prefix = "CUS-{$year}-";
+
+        $lastCode = Customer::query()
+            ->where('company_id', $companyId)
+            ->where('customer_code', 'like', $prefix . '%')
+            ->orderByDesc('customer_code')
+            ->value('customer_code');
+
+        $lastSequence = $lastCode
+            ? (int) substr($lastCode, strlen($prefix))
+            : 0;
+
+        return $prefix . str_pad(
+            $lastSequence + 1,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
     }
 
     public function index(Request $request)
@@ -43,13 +67,6 @@ class CustomerController extends Controller
         $companyId = $branch->company_id;
 
         $validated = $request->validate([
-            'customer_code' => [
-                'required',
-                'string',
-                'max:255',
-                Rule::unique('customers', 'customer_code')
-                    ->where('company_id', $companyId),
-            ],
             'name' => ['required', 'string', 'max:255'],
             'email' => ['nullable', 'email', 'max:255'],
             'phone' => ['nullable', 'string', 'max:255'],
@@ -61,8 +78,16 @@ class CustomerController extends Controller
             'notes' => ['nullable', 'string'],
         ]);
 
+        DB::table('companies')
+            ->where('id', $companyId)
+            ->lockForUpdate()
+            ->first();
+
+        $customerCode = $this->generateCustomerCode($companyId);
+
         $customer = Customer::create([
             ...$validated,
+            'customer_code' => $customerCode,
             'company_id' => $companyId,
             'opening_balance' => $validated['opening_balance'] ?? 0,
             'payment_terms_days' => $validated['payment_terms_days'] ?? 0,
@@ -109,20 +134,10 @@ class CustomerController extends Controller
             ->findOrFail($id);
 
         $validated = $request->validate([
-            'customer_code' => [
-                'sometimes',
-                'required',
-                'string',
-                'max:255',
-                Rule::unique('customers', 'customer_code')
-                    ->where('company_id', $branch->company_id)
-                    ->ignore($customer->id),
-            ],
             'name' => ['sometimes', 'required', 'string', 'max:255'],
             'email' => ['sometimes', 'nullable', 'email', 'max:255'],
             'phone' => ['sometimes', 'nullable', 'string', 'max:255'],
             'tax_number' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'opening_balance' => ['sometimes', 'numeric'],
             'credit_limit' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'payment_terms_days' => ['sometimes', 'integer', 'min:0'],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],

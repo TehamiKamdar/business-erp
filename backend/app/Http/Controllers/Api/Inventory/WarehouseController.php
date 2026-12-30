@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api\Inventory;
 
 use App\Http\Controllers\Controller;
+use App\Models\Branch;
 use App\Models\Warehouse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class WarehouseController extends Controller
@@ -13,6 +15,30 @@ class WarehouseController extends Controller
     {
         return $request->attributes->get('currentBranch')
             ?? abort(403, 'Active branch context is missing.');
+    }
+
+    private function generateWarehouseCode(string $branchId): string
+    {
+        $branch = Branch::findOrFail($branchId);
+
+        $prefix = "WRH-{$branch->code}-";
+
+        $lastCode = Warehouse::query()
+            ->where('branch_id', $branchId)
+            ->where('code', 'like', $prefix . '%')
+            ->orderByDesc('code')
+            ->value('code');
+
+        $lastSequence = $lastCode
+            ? (int) substr($lastCode, strlen($prefix))
+            : 0;
+
+        return $prefix . str_pad(
+            $lastSequence + 1,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
     }
 
     public function index(Request $request)
@@ -50,21 +76,25 @@ class WarehouseController extends Controller
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'code' => [
-                'required',
-                'string',
-                'max:255',
-                Rule::unique('warehouses', 'code')
-                    ->where('branch_id', $branch->id),
-            ],
             'address' => ['nullable', 'string'],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
         ]);
 
-        $warehouse = Warehouse::create([
-            ...$validated,
-            'branch_id' => $branch->id,
-        ]);
+        $warehouse = DB::transaction(function () use ($validated, $branch) {
+
+            DB::table('branches')
+                ->where('id', $branch->id)
+                ->lockForUpdate()
+                ->first();
+
+            $code = $this->generateWarehouseCode($branch->id);
+
+            return Warehouse::create([
+                ...$validated,
+                'code' => $code,
+                'branch_id' => $branch->id,
+            ]);
+        });
 
         return response()->json([
             'success' => true,

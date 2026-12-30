@@ -16,6 +16,7 @@ use App\Models\StockMovement;
 use App\Models\StockReservation;
 use App\Services\Accounting\JournalEntryService;
 use App\Services\AuditService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -26,6 +27,39 @@ class DeliveryController extends Controller
         protected AuditService $auditService,
         protected JournalEntryService $journalEntryService
     ) {}
+
+    private function currentBranch(Request $request)
+    {
+        return $request->attributes->get('currentBranch')
+            ?? abort(403, 'Active branch context is missing.');
+    }
+
+    private function generateDeliveryNumber(
+        string $branchId,
+        string $deliveryDate
+    ): string {
+        $year = Carbon::parse($deliveryDate)->format('Y');
+        $prefix = "DN-{$year}-";
+
+        $lastNumber = Delivery::query()
+            ->whereHas('salesOrder', function ($query) use ($branchId) {
+                $query->where('branch_id', $branchId);
+            })
+            ->where('delivery_number', 'like', $prefix . '%')
+            ->orderByDesc('delivery_number')
+            ->value('delivery_number');
+
+        $lastSequence = $lastNumber
+            ? (int) substr($lastNumber, strlen($prefix))
+            : 0;
+
+        return $prefix . str_pad(
+            $lastSequence + 1,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
+    }
 
     public function index(Request $request)
     {
@@ -108,7 +142,6 @@ class DeliveryController extends Controller
     {
         $validated = $request->validate([
             'sales_order_id' => ['required', 'uuid', 'exists:sales_orders,id'],
-            'delivery_number' => ['required', 'string', 'max:255'],
             'delivery_date' => ['required', 'date'],
             'notes' => ['nullable', 'string'],
 
@@ -126,21 +159,33 @@ class DeliveryController extends Controller
             'items.*.notes' => ['nullable', 'string'],
         ]);
 
-        $companyId = auth()->user()->branches()->value('company_id');
+        $branch = $this->currentBranch($request)
+            ?? abort(403, 'Active branch context is missing.');
+
+        $companyId = $branch->company_id;
 
         return DB::transaction(function () use (
             $validated,
-            $companyId
+            $companyId,
+            $branch
         ) {
+            DB::table('branches')
+                ->where('id', $branch->id)
+                ->lockForUpdate()
+                ->first();
+
+            $deliveryDate = now()->toDateString();
+
+            $deliveryNumber = $this->generateDeliveryNumber(
+                $branch->id,
+                $deliveryDate
+            );
 
             $salesOrder = SalesOrder::query()
                 ->whereKey($validated['sales_order_id'])
+                ->where('branch_id', $branch->id)
                 ->whereHas('branch', function ($query) use ($companyId) {
-                    $query->where('company_id', $companyId)
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()->select('branches.id')
-                        );
+                    $query->where('company_id', $companyId);
                 })
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -153,18 +198,7 @@ class DeliveryController extends Controller
                     'sales_order_id' => 'Only approved or partially delivered sales orders can create deliveries.',
                 ]);
             }
-
-            // Check duplicate delivery number.
-            $numberExists = Delivery::query()
-                ->where('delivery_number', $validated['delivery_number'])
-                ->exists();
-
-            if ($numberExists) {
-                throw ValidationException::withMessages([
-                    'delivery_number' => 'This delivery number already exists in the selected warehouse.',
-                ]);
-            }
-
+            
             $orderItems = $salesOrder->items()
                 ->orderBy('id')
                 ->lockForUpdate()
@@ -246,7 +280,7 @@ class DeliveryController extends Controller
             $delivery = Delivery::create([
                 'sales_order_id' => $salesOrder->id,
                 'warehouse_id' => $salesOrder->warehouse_id,
-                'delivery_number' => $validated['delivery_number'],
+                'delivery_number' => $deliveryNumber,
                 'delivery_date' => $validated['delivery_date'],
                 'status' => 'draft',
                 'notes' => $validated['notes'] ?? null,

@@ -3,9 +3,7 @@
 namespace App\Http\Controllers\Api\Purchasing;
 
 use App\Http\Controllers\Controller;
-use App\Models\AccountingPeriod;
 use App\Models\ChartOfAccount;
-use App\Models\FiscalYear;
 use App\Models\GoodsReceipt;
 use App\Models\GoodsReceiptItem;
 use App\Models\InventoryBatch;
@@ -17,21 +15,48 @@ use App\Models\StockMovement;
 use App\Models\Warehouse;
 use App\Services\Accounting\JournalEntryService;
 use App\Services\AuditService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
 
 class GoodsReceiptController extends Controller
 {
     public function __construct(
-        protected AuditService $auditService
+        protected AuditService $auditService,
+        protected JournalEntryService $journalEntryService,
     ) {}
 
     private function currentBranch(Request $request)
     {
         return $request->attributes->get('currentBranch')
             ?? abort(403, 'Active branch context is missing.');
+    }
+
+    private function generateReceiptNumber(
+        string $warehouseId,
+        string $receiptDate
+    ): string {
+        $year = Carbon::parse($receiptDate)->format('Y');
+
+        $prefix = "GRN-{$year}-";
+
+        $lastReceiptNumber = GoodsReceipt::query()
+            ->where('warehouse_id', $warehouseId)
+            ->where('receipt_number', 'like', $prefix . '%')
+            ->orderByDesc('receipt_number')
+            ->value('receipt_number');
+
+        $lastSequence = $lastReceiptNumber
+            ? (int) substr($lastReceiptNumber, strlen($prefix))
+            : 0;
+
+        return $prefix . str_pad(
+            $lastSequence + 1,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
     }
 
     public function index(Request $request)
@@ -156,8 +181,9 @@ class GoodsReceiptController extends Controller
                 ->lockForUpdate()
                 ->findOrFail($validated['purchase_order_id']);
 
-            Warehouse::query()
+            $warehouse = Warehouse::query()
                 ->where('branch_id', $branch->id)
+                ->lockForUpdate()
                 ->findOrFail($validated['warehouse_id']);
 
             if (!in_array($purchaseOrder->status, [
@@ -171,16 +197,10 @@ class GoodsReceiptController extends Controller
                 abort(422, 'Selected warehouse does not match the purchase order warehouse.');
             }
 
-            $receiptNumberExists = GoodsReceipt::where(
-                'warehouse_id',
-                $validated['warehouse_id']
-            )
-                ->where('receipt_number', $validated['receipt_number'])
-                ->exists();
-
-            if ($receiptNumberExists) {
-                abort(422, 'This receipt number already exists for the selected warehouse.');
-            }
+            $receiptNumber = $this->generateReceiptNumber(
+                $warehouse->id,
+                $validated['receipt_date']
+            );
 
             $receiptItems = [];
 
@@ -237,7 +257,7 @@ class GoodsReceiptController extends Controller
             $goodsReceipt = GoodsReceipt::create([
                 'purchase_order_id' => $purchaseOrder->id,
                 'warehouse_id' => $purchaseOrder->warehouse_id,
-                'receipt_number' => $validated['receipt_number'],
+                'receipt_number' => $receiptNumber,
                 'receipt_date' => $validated['receipt_date'],
                 'supplier_delivery_number' => $validated['supplier_delivery_number'] ?? null,
                 'status' => 'draft',
@@ -344,15 +364,6 @@ class GoodsReceiptController extends Controller
         }
 
         $validated = $request->validate([
-            'receipt_number' => [
-                'sometimes',
-                'required',
-                'string',
-                'max:100',
-                Rule::unique('goods_receipts', 'receipt_number')
-                    ->where('warehouse_id', $goodsReceipt->warehouse_id)
-                    ->ignore($goodsReceipt->id),
-            ],
 
             'receipt_date' => [
                 'sometimes',
@@ -443,7 +454,6 @@ class GoodsReceiptController extends Controller
             */
 
             $headerFields = [
-                'receipt_number',
                 'receipt_date',
                 'supplier_delivery_number',
                 'notes',
@@ -1087,35 +1097,9 @@ class GoodsReceiptController extends Controller
         string $companyId
     ): JournalEntry {
 
-        $receiptDate = \Carbon\Carbon::parse(
+        $receiptDate = Carbon::parse(
             $goodsReceipt->receipt_date
         )->toDateString();
-
-        // Find open fiscal year.
-        $fiscalYear = FiscalYear::where('company_id', $companyId)
-            ->where('status', 'open')
-            ->where('start_date', '<=', $receiptDate)
-            ->where('end_date', '>=', $receiptDate)
-            ->first();
-
-        abort_unless(
-            $fiscalYear !== null,
-            422,
-            'No open fiscal year found for this goods receipt date.'
-        );
-
-        // Find open accounting period.
-        $period = AccountingPeriod::where('fiscal_year_id', $fiscalYear->id)
-            ->where('status', 'open')
-            ->where('start_date', '<=', $receiptDate)
-            ->where('end_date', '>=', $receiptDate)
-            ->first();
-
-        abort_unless(
-            $period !== null,
-            422,
-            'No open accounting period found for this goods receipt date.'
-        );
 
         // Find system control accounts.
         $accounts = ChartOfAccount::where('company_id', $companyId)
@@ -1151,12 +1135,9 @@ class GoodsReceiptController extends Controller
         );
 
         // Create accounting entry through reusable service.
-        return app(JournalEntryService::class)->createAndPost(
+        return $this->journalEntryService->createAndPost(
             data: [
                 'branch_id' => $purchaseOrder->branch_id,
-                'fiscal_year_id' => $fiscalYear->id,
-                'accounting_period_id' => $period->id,
-                'entry_date' => $receiptDate,
                 'reference_number' => $goodsReceipt->receipt_number,
                 'description' => 'Inventory received through goods receipt.',
                 'lines' => [
@@ -1180,7 +1161,8 @@ class GoodsReceiptController extends Controller
             metadata: [
                 'goods_receipt_id' => $goodsReceipt->id,
                 'purchase_order_id' => $purchaseOrder->id,
-            ]
+            ],
+            entryDate: $receiptDate
         );
     }
 

@@ -12,6 +12,7 @@ use App\Models\SalesOrderStatusHistory;
 use App\Models\Warehouse;
 use App\Services\AuditService;
 use App\Services\StockReservationService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -25,6 +26,32 @@ class SalesOrderController extends Controller
     {
         return $request->attributes->get('currentBranch')
             ?? abort(403, 'Active branch context is missing.');
+    }
+
+    private function generateOrderNumber(
+        string $branchId,
+        string $orderDate
+    ): string {
+        $year = Carbon::parse($orderDate)->format('Y');
+
+        $prefix = "SO-{$year}-";
+
+        $lastNumber = SalesOrder::query()
+            ->where('branch_id', $branchId)
+            ->where('order_number', 'like', $prefix . '%')
+            ->orderByDesc('order_number')
+            ->value('order_number');
+
+        $lastSequence = $lastNumber
+            ? (int) substr($lastNumber, strlen($prefix))
+            : 0;
+
+        return $prefix . str_pad(
+            $lastSequence + 1,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
     }
 
     public function index(Request $request)
@@ -91,13 +118,11 @@ class SalesOrderController extends Controller
             'warehouse_id' => ['required', 'uuid', 'exists:warehouses,id'],
 
             'quotation_id' => ['nullable', 'uuid', 'exists:quotations,id'],
-
-            'order_number' => ['required', 'string', 'max:255'],
-            'order_date' => ['required', 'date'],
+            
             'expected_delivery_date' => [
                 'nullable',
                 'date',
-                'after_or_equal:order_date',
+                'after_or_equal:today',
             ],
 
             'currency' => ['nullable', 'string', 'size:3'],
@@ -164,24 +189,25 @@ class SalesOrderController extends Controller
                 'warehouse_id' => 'Warehouse does not belong to the active branch.',
             ]);
         }
-
-        // Order number uniqueness within active branch
-        $orderExists = SalesOrder::query()
-            ->where('branch_id', $branch->id)
-            ->where('order_number', $validated['order_number'])
-            ->exists();
-
-        if ($orderExists) {
-            throw ValidationException::withMessages([
-                'order_number' => 'This order number already exists in this branch.',
-            ]);
-        }
-
+        
         $order = DB::transaction(function () use (
             $validated,
             $companyId,
             $branch
         ) {
+
+            DB::table('branches')
+                ->where('id', $branch->id)
+                ->lockForUpdate()
+                ->first();
+
+            $orderDate = now()->toDateString();
+
+            $orderNumber = $this->generateOrderNumber(
+                $branch->id,
+                $orderDate
+            );
+
             $subtotal = 0;
             $totalDiscount = 0;
             $totalTax = 0;
@@ -340,8 +366,8 @@ class SalesOrderController extends Controller
                 'warehouse_id' => $validated['warehouse_id'],
                 'quotation_id' => $validated['quotation_id'] ?? null,
 
-                'order_number' => $validated['order_number'],
-                'order_date' => $validated['order_date'],
+                'order_number' => $orderNumber,
+                'order_date' => $orderDate,
                 'expected_delivery_date' =>
                     $validated['expected_delivery_date'] ?? null,
 

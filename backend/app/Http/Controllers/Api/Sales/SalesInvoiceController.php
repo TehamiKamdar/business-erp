@@ -28,6 +28,32 @@ class SalesInvoiceController extends Controller
             ?? abort(403, 'Active branch context is missing.');
     }
 
+    private function generateInvoiceNumber(
+        string $branchId,
+        string $invoiceDate
+    ): string {
+        $year = Carbon::parse($invoiceDate)->format('Y');
+
+        $prefix = "SI-{$year}-";
+
+        $lastNumber = SalesInvoice::query()
+            ->where('branch_id', $branchId)
+            ->where('invoice_number', 'like', $prefix . '%')
+            ->orderByDesc('invoice_number')
+            ->value('invoice_number');
+
+        $lastSequence = $lastNumber
+            ? (int) substr($lastNumber, strlen($prefix))
+            : 0;
+
+        return $prefix . str_pad(
+            $lastSequence + 1,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
+    }
+
     public function index(Request $request)
     {
         $branch = $this->currentBranch($request);
@@ -89,7 +115,6 @@ class SalesInvoiceController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'invoice_number' => ['required', 'string', 'max:255'],
             'invoice_date' => ['required', 'date'],
             'due_date' => ['nullable', 'date', 'after_or_equal:invoice_date'],
             'notes' => ['nullable', 'string'],
@@ -114,6 +139,15 @@ class SalesInvoiceController extends Controller
             $companyId,
             $branch
         ) {
+            DB::table('branches')
+                ->where('id', $branch->id)
+                ->lockForUpdate()
+                ->first();
+
+            $invoiceNumber = $this->generateInvoiceNumber(
+                $branch->id,
+                $validated['invoice_date']
+            );
 
             // Lock and authorize selected deliveries
             $deliveries = Delivery::query()
@@ -156,18 +190,6 @@ class SalesInvoiceController extends Controller
                         'deliveries' => 'All deliveries must belong to the same customer, branch and currency.',
                     ]);
                 }
-            }
-
-            // Check invoice number uniqueness
-            $invoiceExists = SalesInvoice::query()
-                ->where('branch_id', $firstOrder->branch_id)
-                ->where('invoice_number', $validated['invoice_number'])
-                ->exists();
-
-            if ($invoiceExists) {
-                throw ValidationException::withMessages([
-                    'invoice_number' => 'This invoice number already exists in the selected branch.',
-                ]);
             }
 
             $deliveryItemIds = collect($validated['items'])
@@ -326,7 +348,7 @@ class SalesInvoiceController extends Controller
                     ? $salesOrderIds->first()
                     : null,
 
-                'invoice_number' => $validated['invoice_number'],
+                'invoice_number' => $invoiceNumber,
                 'invoice_date' => $validated['invoice_date'],
                 'due_date' => $validated['due_date'] ?? null,
                 'status' => 'draft',

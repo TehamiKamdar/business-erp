@@ -18,16 +18,38 @@ use Illuminate\Support\Str;
 
 class StockTransferController extends Controller
 {
+    public function __construct(
+        protected AuditService $auditService 
+    ){}
+
     private function currentBranch(Request $request)
     {
         return $request->attributes->get('currentBranch')
             ?? abort(403, 'Active branch context is missing.');
     }
 
-    private function companyId(Request $request)
+    private function generateTransferNumber(string $warehouseId): string
     {
-        return $this->currentBranch($request)->company_id;
-    }
+        $year = now()->format('Y');
+        $prefix = "ST-{$year}-";
+
+        $lastNumber = StockTransfer::query()
+            ->where('source_warehouse_id', $warehouseId)
+            ->where('transfer_number', 'like', $prefix . '%')
+            ->orderByDesc('transfer_number')
+            ->value('transfer_number');
+
+        $lastSequence = $lastNumber
+            ? (int) substr($lastNumber, strlen($prefix))
+            : 0;
+
+        return $prefix . str_pad(
+            $lastSequence + 1,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
+}
 
     public function index(Request $request)
     {
@@ -108,7 +130,6 @@ class StockTransferController extends Controller
         $validated = $request->validate([
             'source_warehouse_id' => ['required', 'uuid'],
             'destination_warehouse_id' => ['required', 'uuid', 'different:source_warehouse_id'],
-            'transfer_number' => ['required', 'string', 'max:100'],
             'notes' => ['nullable', 'string'],
 
             'items' => ['required', 'array', 'min:1'],
@@ -128,6 +149,7 @@ class StockTransferController extends Controller
 
             $sourceWarehouse = Warehouse::where('branch_id', $branchId)
                 ->where('status', 'active')
+                ->lockForUpdate()
                 ->findOrFail($validated['source_warehouse_id']);
 
             /*
@@ -149,29 +171,16 @@ class StockTransferController extends Controller
 
             /*
             |--------------------------------------------------------------------------
-            | Check Transfer Number
-            |--------------------------------------------------------------------------
-            */
-
-            $exists = StockTransfer::where(
-                'transfer_number',
-                $validated['transfer_number']
-            )->exists();
-
-            if ($exists) {
-                abort(422, 'Transfer number already exists.');
-            }
-
-            /*
-            |--------------------------------------------------------------------------
             | Create Stock Transfer
             |--------------------------------------------------------------------------
             */
 
+            $transferNumber = $this->generateTransferNumber($sourceWarehouse->id);
+
             $transfer = StockTransfer::create([
                 'source_warehouse_id' => $sourceWarehouse->id,
                 'destination_warehouse_id' => $destinationWarehouse->id,
-                'transfer_number' => $validated['transfer_number'],
+                'transfer_number' => $transferNumber,
                 'status' => 'draft',
                 'notes' => $validated['notes'] ?? null,
                 'created_by' => auth()->id(),
@@ -224,7 +233,7 @@ class StockTransferController extends Controller
                     'notes' => $item['notes'] ?? null,
                 ]);
 
-                app(AuditService::class)->log(
+                $this->auditService->log(
                     $transferItem,
                     'created',
                     null,
@@ -245,7 +254,7 @@ class StockTransferController extends Controller
             |--------------------------------------------------------------------------
             */
 
-            app(AuditService::class)->log(
+            $this->auditService->log(
                 $transfer,
                 'created',
                 null,
@@ -274,7 +283,7 @@ class StockTransferController extends Controller
         });
     }
 
-    public function dispatch(string $id, Request $request, AuditService $auditService)
+    public function dispatch(string $id, Request $request)
     {
         $branch = $this->currentBranch($request);
         $companyId = $branch->company_id;
@@ -284,7 +293,6 @@ class StockTransferController extends Controller
             $id,
             $companyId,
             $branchId,
-            $auditService
         ) {
 
             $transfer = StockTransfer::whereKey($id)
@@ -402,7 +410,7 @@ class StockTransferController extends Controller
                     'dispatched_quantity' => $item->requested_quantity,
                 ]);
 
-                $auditService->log(
+                $this->auditService->log(
                     $balance,
                     'updated',
                     $oldBalanceValues,
@@ -414,7 +422,7 @@ class StockTransferController extends Controller
                     $sourceBranchId
                 );
 
-                $auditService->log(
+                $this->auditService->log(
                     $movement,
                     'created',
                     null,
@@ -426,7 +434,7 @@ class StockTransferController extends Controller
                     $sourceBranchId
                 );
 
-                $auditService->log(
+                $this->auditService->log(
                     $item,
                     'dispatched',
                     ['dispatched_quantity' => 0],
@@ -449,7 +457,7 @@ class StockTransferController extends Controller
                 'dispatched_at' => now(),
             ]);
 
-            $auditService->log(
+            $this->auditService->log(
                 $transfer,
                 'dispatched',
                 $oldTransferValues,
@@ -480,7 +488,7 @@ class StockTransferController extends Controller
         ]);
     }
 
-    public function receive(string $id, Request $request, AuditService $auditService)
+    public function receive(string $id, Request $request)
     {
         $validated = $request->validate([
             'receipt_number' => ['required', 'string', 'max:100'],
@@ -513,8 +521,7 @@ class StockTransferController extends Controller
             $id,
             $validated,
             $companyId,
-            $branchId,
-            $auditService
+            $branchId
         ) {
 
             /*
@@ -587,7 +594,7 @@ class StockTransferController extends Controller
                 'notes' => $validated['notes'] ?? null,
             ]);
 
-            $auditService->log(
+            $this->auditService->log(
                 $receipt,
                 'created',
                 null,
@@ -764,7 +771,7 @@ class StockTransferController extends Controller
                 |--------------------------------------------------------------------------
                 */
 
-                $auditService->log(
+                $this->auditService->log(
                     $balance,
                     'updated',
                     [
@@ -788,7 +795,7 @@ class StockTransferController extends Controller
                 |--------------------------------------------------------------------------
                 */
 
-                $auditService->log(
+                $this->auditService->log(
                     $receiptItem,
                     'created',
                     null,
@@ -806,7 +813,7 @@ class StockTransferController extends Controller
                 |--------------------------------------------------------------------------
                 */
 
-                $auditService->log(
+                $this->auditService->log(
                     $transferItem,
                     'received',
                     [
@@ -831,7 +838,7 @@ class StockTransferController extends Controller
                 |--------------------------------------------------------------------------
                 */
 
-                $auditService->log(
+                $this->auditService->log(
                     $movement,
                     'created',
                     null,
@@ -872,7 +879,7 @@ class StockTransferController extends Controller
                 'received_at' => $allReceived ? now() : $transfer->received_at,
             ]);
 
-            $auditService->log(
+            $this->auditService->log(
                 $transfer,
                 'received',
                 [
@@ -907,7 +914,7 @@ class StockTransferController extends Controller
         ]);
     }
 
-    public function cancel(string $id, Request $request, AuditService $auditService)
+    public function cancel(string $id, Request $request)
     {
         $validated = $request->validate([
             'reason' => ['required', 'string', 'max:1000'],
@@ -921,8 +928,7 @@ class StockTransferController extends Controller
             $id,
             $validated,
             $companyId,
-            $branchId,
-            $auditService
+            $branchId
         ) {
 
             $transfer = StockTransfer::whereKey($id)
@@ -960,7 +966,7 @@ class StockTransferController extends Controller
                 ),
             ]);
 
-            $auditService->log(
+            $this->auditService->log(
                 $transfer,
                 'cancelled',
                 $oldValues,

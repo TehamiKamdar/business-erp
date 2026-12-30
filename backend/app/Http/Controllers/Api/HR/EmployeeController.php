@@ -32,6 +32,28 @@ class EmployeeController extends Controller
         return $companyIds->first();
     }
 
+    private function generateEmployeeCode(string $companyId): string
+    {
+        $prefix = 'EMP-';
+
+        $lastCode = Employee::query()
+            ->where('company_id', $companyId)
+            ->where('employee_code', 'like', $prefix . '%')
+            ->orderByDesc('employee_code')
+            ->value('employee_code');
+
+        $lastSequence = $lastCode
+            ? (int) substr($lastCode, strlen($prefix))
+            : 0;
+
+        return $prefix . str_pad(
+            $lastSequence + 1,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
+    }
+
     public function index(Request $request)
     {
         $employees = Employee::where('company_id', $this->companyId())
@@ -76,13 +98,6 @@ class EmployeeController extends Controller
             ],
 
             // Employee information
-            'employee_code' => [
-                'required',
-                'string',
-                'max:50',
-                Rule::unique('employees', 'employee_code')
-                    ->where('company_id', $companyId),
-            ],
             'first_name' => ['required', 'string', 'max:255'],
             'last_name' => ['nullable', 'string', 'max:255'],
             'phone' => ['nullable', 'string', 'max:50'],
@@ -172,6 +187,13 @@ class EmployeeController extends Controller
         ]);
 
         $employee = DB::transaction(function () use ($validated, $companyId) {
+            
+            DB::table('companies')
+                ->where('id', $companyId)
+                ->lockForUpdate()
+                ->first();
+
+            $employeeCode = $this->generateEmployeeCode($companyId);
 
             $userName = trim(
                 $validated['first_name'] . ' ' . ($validated['last_name'] ?? '')
@@ -197,7 +219,7 @@ class EmployeeController extends Controller
             $employee = Employee::create([
                 'company_id' => $companyId,
                 'user_id' => $user->id,
-                'employee_code' => $validated['employee_code'],
+                'employee_code' => $employeeCode,
                 'department_id' => $validated['department_id'] ?? null,
                 'designation_id' => $validated['designation_id'] ?? null,
                 'first_name' => $validated['first_name'],
@@ -357,16 +379,6 @@ class EmployeeController extends Controller
             ],
             'password' => ['sometimes', 'nullable', 'string', 'min:8', 'confirmed'],
 
-            'employee_code' => [
-                'sometimes',
-                'required',
-                'string',
-                'max:50',
-                Rule::unique('employees', 'employee_code')
-                    ->where('company_id', $companyId)
-                    ->ignore($employee->id),
-            ],
-
             'first_name' => ['sometimes', 'required', 'string', 'max:255'],
             'last_name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'phone' => ['sometimes', 'nullable', 'string', 'max:50'],
@@ -469,7 +481,6 @@ class EmployeeController extends Controller
             $companyId
         ) {
             $oldValues = $employee->only([
-                'employee_code',
                 'department_id',
                 'designation_id',
                 'first_name',
@@ -521,7 +532,6 @@ class EmployeeController extends Controller
             ];
 
             $employeeFields = [
-                'employee_code',
                 'department_id',
                 'designation_id',
                 'first_name',

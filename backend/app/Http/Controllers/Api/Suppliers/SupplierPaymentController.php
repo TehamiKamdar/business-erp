@@ -8,6 +8,7 @@ use App\Models\Supplier;
 use App\Models\SupplierInvoice;
 use App\Models\SupplierPayment;
 use App\Models\SupplierPaymentAllocation;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -17,6 +18,32 @@ class SupplierPaymentController extends Controller
     {
         return $request->attributes->get('currentBranch')
             ?? abort(403, 'Active branch context is missing.');
+    }
+
+    private function generatePaymentNumber(
+        string $branchId,
+        string $paymentDate
+    ): string {
+        $year = Carbon::parse($paymentDate)->format('Y');
+
+        $prefix = "SP-{$year}-";
+
+        $lastNumber = SupplierPayment::query()
+            ->where('branch_id', $branchId)
+            ->where('payment_number', 'like', $prefix . '%')
+            ->orderByDesc('payment_number')
+            ->value('payment_number');
+
+        $lastSequence = $lastNumber
+            ? (int) substr($lastNumber, strlen($prefix))
+            : 0;
+
+        return $prefix . str_pad(
+            $lastSequence + 1,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
     }
 
     public function index(Request $request)
@@ -111,7 +138,6 @@ class SupplierPaymentController extends Controller
             'supplier_id' => ['required', 'uuid', 'exists:suppliers,id'],
             'cash_bank_account_id' => ['nullable', 'uuid', 'exists:cash_bank_accounts,id'],
             'payment_method_id' => ['nullable', 'uuid', 'exists:payment_methods,id'],
-            'payment_number' => ['required', 'string', 'max:255'],
             'payment_date' => ['required', 'date'],
             'cash_amount' => ['required', 'numeric', 'min:0'],
             'currency' => ['nullable', 'string', 'size:3'],
@@ -224,6 +250,17 @@ class SupplierPaymentController extends Controller
             $cashAmount,
             $branch
         ) {
+
+            DB::table('branches')
+                ->where('id', $branch->id)
+                ->lockForUpdate()
+                ->first();
+
+            $paymentNumber = $this->generatePaymentNumber(
+                $branch->id,
+                $validated['payment_date']
+            );
+
             $allocations = $validated['allocations'] ?? [];
 
             $totalAllocated = round(
@@ -240,7 +277,7 @@ class SupplierPaymentController extends Controller
                 'branch_id' => $branch->id,
                 'cash_bank_account_id' => $validated['cash_bank_account_id'] ?? null,
                 'payment_method_id' => $validated['payment_method_id'] ?? null,
-                'payment_number' => $validated['payment_number'],
+                'payment_number' => $paymentNumber,
                 'payment_date' => $validated['payment_date'],
                 'cash_amount' => $cashAmount,
                 'trade_in_amount' => 0,

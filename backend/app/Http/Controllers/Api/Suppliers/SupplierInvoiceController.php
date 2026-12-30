@@ -41,6 +41,32 @@ class SupplierInvoiceController extends Controller
         ]);
     }
 
+    private function generateInvoiceNumber(
+        string $branchId,
+        string $invoiceDate
+    ): string {
+        $year = Carbon::parse($invoiceDate)->format('Y');
+
+        $prefix = "PI-{$year}-";
+
+        $lastNumber = SupplierInvoice::query()
+            ->where('branch_id', $branchId)
+            ->where('invoice_number', 'like', $prefix . '%')
+            ->orderByDesc('invoice_number')
+            ->value('invoice_number');
+
+        $lastSequence = $lastNumber
+            ? (int) substr($lastNumber, strlen($prefix))
+            : 0;
+
+        return $prefix . str_pad(
+            $lastSequence + 1,
+            4,
+            '0',
+            STR_PAD_LEFT
+        );
+    }
+
     public function index(Request $request)
     {
         $branch = $this->currentBranch($request);
@@ -95,12 +121,6 @@ class SupplierInvoiceController extends Controller
                 'required',
                 'uuid',
                 'exists:goods_receipts,id',
-            ],
-
-            'invoice_number' => [
-                'required',
-                'string',
-                'max:255',
             ],
 
             'supplier_invoice_number' => [
@@ -170,6 +190,16 @@ class SupplierInvoiceController extends Controller
 
         return DB::transaction(function () use ($validated, $branch, $companyId) {
 
+            DB::table('branches')
+                ->where('id', $branch->id)
+                ->lockForUpdate()
+                ->first();
+
+            $invoiceNumber = $this->generateInvoiceNumber(
+                $branch->id,
+                $validated['invoice_date']
+            );
+
             $goodsReceipt = GoodsReceipt::whereHas(
                 'purchaseOrder',
                 function ($query) use ($branch, $companyId) {
@@ -187,17 +217,6 @@ class SupplierInvoiceController extends Controller
             }
 
             $purchaseOrder = $goodsReceipt->purchaseOrder;
-
-            $invoiceNumberExists = SupplierInvoice::where(
-                'branch_id',
-                $purchaseOrder->branch_id
-            )
-                ->where('invoice_number', $validated['invoice_number'])
-                ->exists();
-
-            if ($invoiceNumberExists) {
-                abort(422, 'This invoice number already exists for the selected branch.');
-            }
 
             $invoiceItems = [];
 
@@ -292,7 +311,7 @@ class SupplierInvoiceController extends Controller
                 'goods_receipt_id' => $goodsReceipt->id,
                 'branch_id' => $purchaseOrder->branch_id,
 
-                'invoice_number' => $validated['invoice_number'],
+                'invoice_number' => $invoiceNumber,
                 'supplier_invoice_number' => $validated['supplier_invoice_number'] ?? null,
 
                 'invoice_date' => $validated['invoice_date'],
