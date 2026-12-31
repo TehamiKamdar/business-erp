@@ -113,18 +113,20 @@ Route::prefix('balance-sheet')->group(function () {
         ->middleware('permission:balance_sheet_report.view');
 });
 
-Route::prefix('cash-bank-accounts')->group(function () {
+Route::middleware('active.branch')->group(function(){
+    Route::prefix('cash-bank-accounts')->group(function () {
 
-    Route::get('/', [CashBankAccountController::class, 'index'])
-        ->middleware('permission:cash_bank_accounts.view');
+        Route::get('/', [CashBankAccountController::class, 'index'])
+            ->middleware('permission:cash_bank_accounts.view');
 
-    Route::post('/', [CashBankAccountController::class, 'store'])
-        ->middleware('permission:cash_bank_accounts.create');
+        Route::post('/', [CashBankAccountController::class, 'store'])
+            ->middleware('permission:cash_bank_accounts.create');
 
-    Route::post('/opening-balance', [CashBankAccountController::class, 'openingBalance'])
-        ->middleware('permission:cash_bank_accounts.opening_balance');
+        Route::post('/opening-balance', [CashBankAccountController::class, 'openingBalance'])
+            ->middleware('permission:cash_bank_accounts.opening_balance');
 
-    Route::get('/{id}', [CashBankAccountController::class, 'show'])
-        ->middleware('permission:cash_bank_accounts.view');
+        Route::get('/{id}', [CashBankAccountController::class, 'show'])
+            ->middleware('permission:cash_bank_accounts.view');
 
+    });
 });

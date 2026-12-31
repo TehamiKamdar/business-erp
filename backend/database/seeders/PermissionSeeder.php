@@ -168,6 +168,7 @@ class PermissionSeeder extends Seeder
             'employees',
             'departments',
             'designations',
+            'attendance',
         ];
 
         foreach ($employeeResources as $resource) {
@@ -371,6 +372,8 @@ class PermissionSeeder extends Seeder
 
         $add('Purchasing', 'goods_receipts', [
             'receive',
+            'post',
+            'cancel',
         ]);
 
         /*

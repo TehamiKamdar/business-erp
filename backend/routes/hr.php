@@ -173,17 +173,17 @@ Route::prefix('employees')->group(function () {
 Route::middleware('active.branch')->prefix('attendance')->group(function () {
 
     Route::get('/', [EmployeeAttendanceController::class, 'index'])
-        ->middleware('permission:employees.view');
+        ->middleware('permission:attendance.view');
 
     Route::post('/', [EmployeeAttendanceController::class, 'store'])
-        ->middleware('permission:employees.create');
+        ->middleware('permission:attendance.create');
 
     Route::get('/{id}', [EmployeeAttendanceController::class, 'show'])
-        ->middleware('permission:employees.view');
+        ->middleware('permission:attendance.view');
 
     Route::patch('/{id}', [EmployeeAttendanceController::class, 'update'])
-        ->middleware('permission:employees.edit');
+        ->middleware('permission:attendance.edit');
 
     Route::post('/bulk', [EmployeeAttendanceController::class, 'bulkStore'])
-        ->middleware('permission:employees.create');
+        ->middleware('permission:attendance.create');
 });

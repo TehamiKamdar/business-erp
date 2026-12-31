@@ -110,10 +110,10 @@ Route::middleware('active.branch')->group(function() {
             ->middleware('permission:goods_receipts.edit');
     
         Route::post('/{id}/post', [GoodsReceiptController::class, 'post'])
-            ->middleware('permission:goods_receipts.edit');
+            ->middleware('permission:goods_receipts.post');
     
         Route::post('/{id}/cancel', [GoodsReceiptController::class, 'cancel'])
-            ->middleware('permission:goods_receipts.edit');
+            ->middleware('permission:goods_receipts.cancel');
             
     });
 });
