@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Platform\Company;
 
 use App\Http\Controllers\Controller;
 use App\Models\{Company, Module, Permission, User};
+use App\Services\ChartOfAccountService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -21,7 +22,7 @@ class CompanyController extends Controller
             'data' => $company->load('modules', 'branches')]);
     }
 
-    public function store(Request $request)
+    public function store(Request $request, ChartOfAccountService $accounts)
     {
         $data = $request->validate([
             'name'           => ['required', 'string', 'max:255'],
@@ -31,12 +32,14 @@ class CompanyController extends Controller
             'admin_name'     => ['required', 'string', 'max:255'],
             'admin_email'    => ['required', 'email', 'unique:users,email'],
             'admin_password' => ['required', 'string', 'min:8'],
+            'branch_name'    => ['nullable', 'string', 'max:255'],
+            'branch_code'    => ['nullable', 'string', 'max:20'],
             'modules'        => ['required', 'array'],
             'modules.*'      => ['distinct', 'exists:modules,code'],
         ]);
         $this->checkDependencies($data['modules']);
 
-        $company = DB::transaction(function () use ($data) {
+        $company = DB::transaction(function () use ($data, $accounts) {
             $company = Company::create([
                 'name' => $data['name'],
                 'email' => $data['email'] ?? null,
@@ -45,9 +48,13 @@ class CompanyController extends Controller
                 'status' => 'active',
             ]);
 
+            $accounts->createDefaults($company);
+
             $branch = $company->branches()->create([
-                'name' => 'Main Branch', 'code' => 'MAIN',
-                'is_main_branch' => true, 'status' => 'active',
+                'name' => $data['branch_name'] ?? 'Main Branch',
+                'code' => $data['branch_code'] ?? 'MAIN',
+                'is_main_branch' => true,
+                'status' => 'active',
             ]);
 
             $role = $company->roles()->create([

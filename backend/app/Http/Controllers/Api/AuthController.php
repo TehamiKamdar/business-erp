@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Company;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -10,6 +11,32 @@ use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
+    private function setupAlerts(?Company $company): array
+    {
+        if (! $company) {
+            return [];   // platform admin
+        }
+
+        $today = now()->toDateString();
+        $open = fn ($q) => $q->where('status', 'open')
+            ->whereDate('start_date', '<=', $today)
+            ->whereDate('end_date', '>=', $today);
+
+        $year = $open($company->fiscalYears())->first();
+
+        if (! $year) {
+            return [['code' => 'fiscal_year_missing',
+                'message' => 'Aaj ki date ke liye koi open fiscal year nahi hai.']];
+        }
+
+        if (! $open($year->accountingPeriods())->exists()) {
+            return [['code' => 'accounting_period_missing',
+                'message' => 'Aaj ki date ke liye koi open accounting period nahi hai.']];
+        }
+
+        return [];
+    }
+
     public function login(Request $request)
     {
         $validated = $request->validate([
@@ -50,6 +77,13 @@ class AuthController extends Controller
                 ->orWhere('company_modules.expires_at', '>', now()))
             ->pluck('modules.code') ?? collect();
 
+        $canFix = $user->roles()
+            ->whereHas('permissions', fn ($q) => $q->whereIn('slug', [
+                'fiscal_years.create',
+                'accounting_periods.create',
+            ]))
+            ->exists();
+
         return response()->json([
         'success' => true,
             'data' => [
@@ -69,6 +103,9 @@ class AuthController extends Controller
                 'roles' => $user->roles,
                 'branches' => $user->branches,
                 'modules' => $modules,
+                'setup_alerts' => $canFix
+                    ? $this->setupAlerts($user->branches()->first()?->company)
+                    : [],
             ],
         ]);
     }
