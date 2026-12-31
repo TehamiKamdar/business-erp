@@ -22,6 +22,7 @@ class DatabaseSeeder extends Seeder
             WarehouseSeeder::class,
             CustomerSeeder::class,
             ChartOfAccountSeeder::class,
+            ModuleSeeder::class,
         ]);
     }
 }

@@ -114,4 +114,11 @@ class Company extends Model
     {
         return $this->hasMany(EmployeeInvitation::class);
     }
+
+    public function modules()
+    {
+        return $this->belongsToMany(Module::class, 'company_modules', 'company_id', 'module_code')
+            ->withPivot('expires_at')
+            ->withTimestamps();
+    }
 }

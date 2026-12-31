@@ -43,6 +43,13 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
+        $branch = $request->user()->branches()->first();
+
+        $modules = $branch?->company->modules()
+            ->where(fn ($q) => $q->whereNull('company_modules.expires_at')
+                ->orWhere('company_modules.expires_at', '>', now()))
+            ->pluck('modules.code') ?? collect();
+
         return response()->json([
         'success' => true,
             'data' => [
@@ -61,6 +68,7 @@ class AuthController extends Controller
                     ->values(),
                 'roles' => $user->roles,
                 'branches' => $user->branches,
+                'modules' => $modules,
             ],
         ]);
     }
