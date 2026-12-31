@@ -15,6 +15,7 @@ class StockReservation extends Model
         'reference_type',
         'reference_id',
         'quantity',
+        'fulfilled_quantity',
         'notes',
         'status',
         'expires_at',
@@ -25,6 +26,7 @@ class StockReservation extends Model
     {
         return [
             'quantity' => 'decimal:8',
+            'fulfilled_quantity' => 'decimal:8',
             'expires_at' => 'datetime',
         ];
     }

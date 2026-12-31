@@ -13,9 +13,9 @@ use App\Models\SalesOrder;
 use App\Models\SalesOrderItem;
 use App\Models\StockBalance;
 use App\Models\StockMovement;
-use App\Models\StockReservation;
 use App\Services\Accounting\JournalEntryService;
 use App\Services\AuditService;
+use App\Services\StockReservationService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -571,28 +571,30 @@ class DeliveryController extends Controller
         ]);
     }
 
-    public function dispatch(Request $request, string $id)
-    {
+    public function dispatch(
+        Request $request,
+        string $id,
+        StockReservationService $stockReservationService
+    ) {
         $request->validate([
             'entry_date' => ['nullable', 'date'],
         ]);
 
-        $companyId = auth()->user()
-            ->branches()
-            ->value('company_id');
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
 
         $delivery = DB::transaction(function () use (
             $id,
+            $branch,
             $companyId,
-            $request
+            $request,
+            $stockReservationService
         ) {
+
+            // Lock Delivery within active branch.
             $delivery = Delivery::query()
-                ->whereHas('salesOrder.branch', function ($query) use ($companyId) {
-                    $query->where('company_id', $companyId)
-                        ->whereIn(
-                            'branches.id',
-                            auth()->user()->branches()->select('branches.id')
-                        );
+                ->whereHas('salesOrder', function ($query) use ($branch) {
+                    $query->where('branch_id', $branch->id);
                 })
                 ->lockForUpdate()
                 ->findOrFail($id);
@@ -603,14 +605,23 @@ class DeliveryController extends Controller
                 ]);
             }
 
+            // Lock Sales Order within active branch.
             $salesOrder = SalesOrder::query()
+                ->where('branch_id', $branch->id)
+                ->whereKey($delivery->sales_order_id)
                 ->with('items')
                 ->lockForUpdate()
-                ->findOrFail($delivery->sales_order_id);
+                ->firstOrFail();
 
             if (!in_array($salesOrder->status, ['approved', 'partially_delivered'])) {
                 throw ValidationException::withMessages([
                     'sales_order' => 'Sales order must be approved or partially delivered.',
+                ]);
+            }
+
+            if ($delivery->warehouse_id !== $salesOrder->warehouse_id) {
+                throw ValidationException::withMessages([
+                    'warehouse_id' => 'Delivery warehouse must match the Sales Order warehouse.',
                 ]);
             }
 
@@ -630,7 +641,13 @@ class DeliveryController extends Controller
 
                 $baseQuantity = (float) $deliveryItem->base_quantity;
 
-                // Lock stock balance
+                if ($baseQuantity <= 0) {
+                    throw ValidationException::withMessages([
+                        'items' => 'Delivery quantity must be greater than zero.',
+                    ]);
+                }
+
+                // Lock stock balance.
                 $stockBalance = StockBalance::query()
                     ->where('warehouse_id', $delivery->warehouse_id)
                     ->where('product_id', $deliveryItem->product_id)
@@ -654,7 +671,7 @@ class DeliveryController extends Controller
 
                 // Allocate stock from FIFO inventory batches.
                 $remainingToAllocate = $baseQuantity;
-
+                /** @var InventoryBatch $fifoBatches */
                 $fifoBatches = InventoryBatch::query()
                     ->where('warehouse_id', $delivery->warehouse_id)
                     ->where('product_id', $deliveryItem->product_id)
@@ -745,76 +762,15 @@ class DeliveryController extends Controller
                     ]);
                 }
 
-                // Fetch active sales order reservations
-                $reservations = StockReservation::query()
-                    ->where('warehouse_id', $delivery->warehouse_id)
-                    ->where('product_id', $deliveryItem->product_id)
-                    ->where('reference_type', $salesOrder->getMorphClass())
-                    ->where('reference_id', $salesOrder->id)
-                    ->where('status', 'active')
-                    ->orderBy('created_at')
-                    ->lockForUpdate()
-                    ->get();
+                // Fulfill reservation through StockReservationService.
+                /** @var SalesOrder $salesOrder */
+                $stockReservationService->fulfillForSalesOrder(
+                    $salesOrder,
+                    $deliveryItem->product_id,
+                    $baseQuantity
+                );
 
-                $totalReserved = (float) $reservations->sum('quantity');
-
-                if ($totalReserved < $baseQuantity) {
-                    throw ValidationException::withMessages([
-                        'reservation' => "Insufficient active reservation for product {$deliveryItem->product_id}.",
-                    ]);
-                }
-
-                // Fulfill reservation
-                $remainingToFulfill = $baseQuantity;
-
-                foreach ($reservations as $reservation) {
-
-                    if ($remainingToFulfill <= 0) {
-                        break;
-                    }
-
-                    $oldReservationValues = $reservation->getAttributes();
-
-                    $reservationQuantity = (float) $reservation->quantity;
-
-                    $fulfilledQuantity = min(
-                        $reservationQuantity,
-                        $remainingToFulfill
-                    );
-
-                    $remainingReservation = round(
-                        $reservationQuantity - $fulfilledQuantity,
-                        8
-                    );
-
-                    if ($remainingReservation <= 0) {
-                        $reservation->quantity = 0;
-                        $reservation->status = 'fulfilled';
-                    } else {
-                        $reservation->quantity = $remainingReservation;
-                    }
-
-                    $reservation->save();
-
-                    $this->auditService->log(
-                        $reservation,
-                        'fulfilled',
-                        $oldReservationValues,
-                        $reservation->getChanges(),
-                        'Stock reservation fulfilled through delivery dispatch.',
-                        [],
-                        null,
-                        $companyId,
-                        $salesOrder->branch_id
-                    );
-
-                    $remainingToFulfill = round(
-                        $remainingToFulfill - $fulfilledQuantity,
-                        8
-                    );
-                }
-
-                // Deduct physical and reserved stock
+                // Deduct physical and reserved stock.
                 $oldBalanceValues = $stockBalance->getAttributes();
 
                 $stockBalance->on_hand_quantity = round(
@@ -829,7 +785,7 @@ class DeliveryController extends Controller
 
                 $stockBalance->save();
 
-                // Create stock movement
+                // Create stock movement.
                 $stockMovement = StockMovement::create([
                     'warehouse_id' => $delivery->warehouse_id,
                     'product_id' => $deliveryItem->product_id,
@@ -846,7 +802,7 @@ class DeliveryController extends Controller
                     'created_by' => auth()->id(),
                 ]);
 
-                // Audit stock balance
+                // Audit stock balance.
                 $this->auditService->log(
                     $stockBalance,
                     'updated',
@@ -859,7 +815,7 @@ class DeliveryController extends Controller
                     $salesOrder->branch_id
                 );
 
-                // Audit stock movement
+                // Audit stock movement.
                 $this->auditService->log(
                     $stockMovement,
                     'created',
@@ -872,10 +828,11 @@ class DeliveryController extends Controller
                     $salesOrder->branch_id
                 );
 
-                // Update sales order item delivered quantity
+                // Update Sales Order item delivered quantity.
                 /** @var SalesOrderItem $orderItem */
                 $orderItem = SalesOrderItem::query()
                     ->where('id', $deliveryItem->sales_order_item_id)
+                    ->where('sales_order_id', $salesOrder->id)
                     ->lockForUpdate()
                     ->firstOrFail();
 
@@ -885,6 +842,15 @@ class DeliveryController extends Controller
                     (float) $orderItem->delivered_quantity + $baseQuantity,
                     8
                 );
+
+                if (
+                    (float) $orderItem->delivered_quantity >
+                    (float) $orderItem->base_quantity
+                ) {
+                    throw ValidationException::withMessages([
+                        'items' => "Delivered quantity cannot exceed ordered quantity for product {$deliveryItem->product_id}.",
+                    ]);
+                }
 
                 $orderItem->save();
 
@@ -903,6 +869,7 @@ class DeliveryController extends Controller
 
             $totalCogs = round($totalCogs, 2);
 
+            // Create Delivery COGS Journal Entry.
             $this->createDeliveryCogsJournalEntry(
                 $delivery,
                 $salesOrder,
@@ -911,7 +878,7 @@ class DeliveryController extends Controller
                 entryDate: $request->input('entry_date')
             );
 
-            // Update Sales Order status
+            // Update Sales Order status.
             $salesOrder->load('items');
 
             $allDelivered = $salesOrder->items->every(function ($item) {
@@ -954,7 +921,7 @@ class DeliveryController extends Controller
                 );
             }
 
-            // Update Delivery status
+            // Update Delivery status.
             $oldDeliveryValues = $delivery->getAttributes();
 
             $delivery->status = 'dispatched';

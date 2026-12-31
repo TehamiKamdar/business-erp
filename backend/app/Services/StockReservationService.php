@@ -20,6 +20,7 @@ class StockReservationService
     {
         DB::transaction(function () use ($salesOrder) {
 
+            /** @var SalesOrder $salesOrder */
             $salesOrder = SalesOrder::query()
                 ->whereKey($salesOrder->id)
                 ->lockForUpdate()
@@ -78,13 +79,14 @@ class StockReservationService
             foreach ($requiredQuantities as $productId => $requiredQuantity) {
 
                 // Existing active reservations for this order/product.
-                $alreadyReserved = StockReservation::query()
+                $alreadyReserved = (float) (StockReservation::query()
                     ->where('reference_type', $referenceType)
                     ->where('reference_id', $salesOrder->id)
                     ->where('product_id', $productId)
                     ->where('warehouse_id', $salesOrder->warehouse_id)
                     ->where('status', 'active')
-                    ->sum('quantity');
+                    ->selectRaw('COALESCE(SUM(quantity - fulfilled_quantity), 0) as outstanding_quantity')
+                    ->value('outstanding_quantity') ?? 0);
 
                 $quantityToReserve = round(
                     $requiredQuantity - (float) $alreadyReserved,
@@ -108,6 +110,7 @@ class StockReservationService
                 ]);
 
                 // Lock stock balance to prevent concurrent reservations.
+                /** @var StockBalance $balance */
                 $balance = StockBalance::query()
                     ->where('warehouse_id', $salesOrder->warehouse_id)
                     ->where('product_id', $productId)
@@ -196,14 +199,19 @@ class StockReservationService
     {
         DB::transaction(function () use ($salesOrder) {
 
+            /** @var SalesOrder $salesOrder */
             $salesOrder = SalesOrder::query()
                 ->whereKey($salesOrder->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($salesOrder->status !== 'approved') {
+            if (!in_array($salesOrder->status, [
+                'approved',
+                'partially_delivered',
+                'cancelled',
+            ])) {
                 throw ValidationException::withMessages([
-                    'status' => 'Only approved sales orders can release stock reservations.',
+                    'status' => 'Stock reservations can only be released for approved, partially delivered, or cancelled sales orders.',
                 ]);
             }
 
@@ -211,6 +219,7 @@ class StockReservationService
 
             $referenceType = $salesOrder->getMorphClass();
 
+            /** @var StockReservation $reservation */
             $reservations = StockReservation::query()
                 ->where('reference_type', $referenceType)
                 ->where('reference_id', $salesOrder->id)
@@ -223,6 +232,7 @@ class StockReservationService
 
             foreach ($reservations as $reservation) {
 
+                /** @var StockBalance $balance */
                 $balance = StockBalance::query()
                     ->where('warehouse_id', $reservation->warehouse_id)
                     ->where('product_id', $reservation->product_id)
@@ -237,7 +247,17 @@ class StockReservationService
 
                 $oldReservedQuantity = (float) $balance->reserved_quantity;
 
-                $releaseQuantity = (float) $reservation->quantity;
+                $releaseQuantity = round(
+                    (float) $reservation->quantity -
+                    (float) $reservation->fulfilled_quantity,
+                    8
+                );
+
+                if ($releaseQuantity < 0) {
+                    throw ValidationException::withMessages([
+                        'stock' => 'Fulfilled quantity cannot exceed reserved quantity.',
+                    ]);
+                }
 
                 if ($oldReservedQuantity < $releaseQuantity) {
                     throw ValidationException::withMessages([
@@ -250,49 +270,147 @@ class StockReservationService
                     8
                 );
 
-                $balance->update([
-                    'reserved_quantity' => $newReservedQuantity,
-                ]);
-
                 $oldReservationValues = $reservation->getAttributes();
 
+                // Update stock balance.
+                if ($releaseQuantity > 0) {
+
+                    $balance->update([
+                        'reserved_quantity' => $newReservedQuantity,
+                    ]);
+
+                    $this->auditService->log(
+                        $balance,
+                        'stock_reservation_released',
+                        [
+                            'reserved_quantity' => $oldReservedQuantity,
+                        ],
+                        [
+                            'reserved_quantity' => $newReservedQuantity,
+                        ],
+                        'Stock reservation released for Sales Order.',
+                        [
+                            'sales_order_id' => $salesOrder->id,
+                            'reservation_id' => $reservation->id,
+                            'released_quantity' => $releaseQuantity,
+                        ],
+                        null,
+                        $companyId,
+                        $salesOrder->branch_id
+                    );
+                }
+
+                // Mark reservation as released.
                 $reservation->update([
                     'status' => 'released',
                 ]);
 
                 $this->auditService->log(
-                    $balance,
-                    'stock_reservation_released',
-                    [
-                        'reserved_quantity' => $oldReservedQuantity,
-                    ],
-                    [
-                        'reserved_quantity' => $newReservedQuantity,
-                    ],
-                    'Stock reservation released for Sales Order.',
-                    [
-                        'sales_order_id' => $salesOrder->id,
-                        'reservation_id' => $reservation->id,
-                        'released_quantity' => $releaseQuantity,
-                    ],
-                    null,
-                    $companyId,
-                    $salesOrder->branch_id
-                );
-
-                $this->auditService->log(
                     $reservation,
                     'released',
                     $oldReservationValues,
-                    $reservation->getAttributes(),
+                    $reservation->getChanges(),
                     'Stock reservation released.',
                     [
                         'sales_order_id' => $salesOrder->id,
+                        'released_quantity' => $releaseQuantity,
+                        'fulfilled_quantity' => (float) $reservation->fulfilled_quantity,
                     ],
                     null,
                     $companyId,
                     $salesOrder->branch_id
                 );
+            }
+        });
+    }
+
+    public function fulfillForSalesOrder(
+        SalesOrder $salesOrder,
+        string $productId,
+        float $quantity
+    ): void {
+
+        if ($quantity <= 0) {
+            throw ValidationException::withMessages([
+                'quantity' => 'Fulfillment quantity must be greater than zero.',
+            ]);
+        }
+
+        DB::transaction(function () use ($salesOrder, $productId, $quantity) {
+
+            /** @var StockReservation $reservation */
+            $reservations = StockReservation::query()
+                ->where('reference_type', $salesOrder->getMorphClass())
+                ->where('reference_id', $salesOrder->id)
+                ->where('warehouse_id', $salesOrder->warehouse_id)
+                ->where('product_id', $productId)
+                ->where('status', 'active')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $remainingToFulfill = round($quantity, 8);
+
+            foreach ($reservations as $reservation) {
+
+                $remainingReservation = round(
+                    (float) $reservation->quantity -
+                    (float) $reservation->fulfilled_quantity,
+                    8
+                );
+
+                if ($remainingReservation <= 0) {
+                    continue;
+                }
+
+                $fulfillQuantity = min(
+                    $remainingToFulfill,
+                    $remainingReservation
+                );
+
+                $newFulfilledQuantity = round(
+                    (float) $reservation->fulfilled_quantity + $fulfillQuantity,
+                    8
+                );
+
+                $oldReservationValues = $reservation->getAttributes();
+
+                $reservation->update([
+                    'fulfilled_quantity' => $newFulfilledQuantity,
+                    'status' => $newFulfilledQuantity >= (float) $reservation->quantity
+                        ? 'fulfilled'
+                        : 'active',
+                ]);
+
+                $this->auditService->log(
+                    $reservation,
+                    'fulfilled',
+                    $oldReservationValues,
+                    $reservation->getChanges(),
+                    'Stock reservation fulfilled through delivery dispatch.',
+                    [
+                        'sales_order_id' => $salesOrder->id,
+                        'fulfilled_quantity' => $fulfillQuantity,
+                    ],
+                    null,
+                    $salesOrder->branch->company_id,
+                    $salesOrder->branch_id
+                );
+
+                $remainingToFulfill = round(
+                    $remainingToFulfill - $fulfillQuantity,
+                    8
+                );
+
+                if ($remainingToFulfill <= 0) {
+                    break;
+                }
+            }
+
+            if ($remainingToFulfill > 0) {
+                throw ValidationException::withMessages([
+                    'stock' => 'Fulfillment quantity exceeds active reserved quantity.',
+                ]);
             }
         });
     }

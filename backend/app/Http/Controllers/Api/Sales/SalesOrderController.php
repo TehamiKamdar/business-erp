@@ -668,14 +668,18 @@ class SalesOrderController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (!in_array($salesOrder->status, ['draft', 'approved'])) {
+            if (!in_array($salesOrder->status, [
+                'draft',
+                'approved',
+                'partially_delivered',
+            ])) {
                 throw ValidationException::withMessages([
-                    'status' => 'Only draft or approved sales orders can be cancelled.',
+                    'status' => 'Only draft, approved or partially delivered sales orders can be cancelled.',
                 ]);
             }
 
             // Release stock reservations for approved orders.
-            if ($salesOrder->status === 'approved') {
+            if (in_array($salesOrder->status, ['approved', 'partially_delivered'])) {
                 $stockReservationService->releaseForSalesOrder($salesOrder);
             }
 
