@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+/* Colors badalne hon to sirf yeh values badlein */
+:root {
+  --bg: #ffffff;
+  --surface: #f5f5f5;
+  --text: #0a0a0a;
+  --muted: #666666;
+  --line: #e2e2e2;
+  --primary: #0a0a0a;
+  --on-primary: #ffffff;
+}
+
+@theme inline {
+  --font-sans: "Poppins", system-ui, sans-serif;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
+}
+
+body { @apply bg-bg font-sans text-text; }
+
+@layer components {
+  .input { @apply w-full rounded-md border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-primary focus:ring-1 focus:ring-primary; }
+  .btn { @apply rounded-md bg-primary px-4 py-2 text-sm font-medium text-on-primary disabled:opacity-50; }
+}

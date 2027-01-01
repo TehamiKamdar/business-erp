@@ -104,4 +104,5 @@ return[
     
     ['5300', 'Other Expenses', 'expense', 'other_expense', 'debit', '5000', false, true],
     ['5310', 'Loss on Foreign Exchange', 'expense', 'other_expense', 'debit', '5300', false, true],
+    ['5320', 'Inventory Adjustment', 'expense', 'other_expense', 'debit', '5300', false, false],
 ];

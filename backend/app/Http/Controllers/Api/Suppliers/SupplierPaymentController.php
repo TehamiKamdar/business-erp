@@ -4,16 +4,24 @@ namespace App\Http\Controllers\Api\Suppliers;
 
 use App\Http\Controllers\Controller;
 use App\Models\CashBankAccount;
+use App\Models\ChartOfAccount;
 use App\Models\Supplier;
 use App\Models\SupplierInvoice;
 use App\Models\SupplierPayment;
 use App\Models\SupplierPaymentAllocation;
+use App\Services\Accounting\JournalEntryService;
+use App\Services\AuditService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class SupplierPaymentController extends Controller
 {
+    public function __construct(
+        protected JournalEntryService $journalEntryService,
+        protected AuditService $auditService
+    ) {}
+
     private function currentBranch(Request $request)
     {
         return $request->attributes->get('currentBranch')
@@ -117,7 +125,7 @@ class SupplierPaymentController extends Controller
             'tradeIns.product',
             'tradeIns.warehouse',
             'tradeIns.unit',
-            'cashBankTransactions',
+            'cashBankTransaction',
         ])
             ->where('branch_id', $branch->id)
             ->whereHas('supplier', function ($supplierQuery) use ($companyId) {
@@ -226,7 +234,7 @@ class SupplierPaymentController extends Controller
                     $query->whereNull('branch_id')
                         ->orWhere('branch_id', $branch->id);
                 })
-                ->where('status', 'active')
+                ->where('status', true)
                 ->first();
 
             if (!$cashBankAccount) {
@@ -349,5 +357,132 @@ class SupplierPaymentController extends Controller
                 'paymentMethod',
             ]),
         ], 201);
+    }
+
+    public function post(Request $request, string $id)
+    {
+        $branch = $this->currentBranch($request);
+        $companyId = $branch->company_id;
+
+        $payment = DB::transaction(function () use ($id, $branch, $companyId) {
+            $payment = SupplierPayment::where('branch_id', $branch->id)
+                ->whereHas('supplier', fn ($q) => $q->where('company_id', $companyId))
+                ->whereKey($id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_unless($payment->status === 'draft', 422, 'Only draft payments can be posted.');
+            abort_unless($payment->cash_bank_account_id, 422, 'Cash or bank account is required.');
+
+            $amount = round((float) $payment->total_amount, 2);
+            abort_if($amount <= 0, 422, 'Payment amount must be greater than zero.');
+
+            $account = CashBankAccount::where('company_id', $companyId)
+                ->where(fn ($q) => $q->whereNull('branch_id')->orWhere('branch_id', $branch->id))
+                ->where('currency', $payment->currency)
+                ->where('status', true)
+                ->whereKey($payment->cash_bank_account_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_if(round((float) $account->current_balance, 2) < $amount, 422,
+                'Insufficient balance in cash/bank account.');
+
+            $cashGl = ChartOfAccount::where('company_id', $companyId)
+                ->whereKey($account->chart_of_account_id)
+                ->where('status', true)
+                ->first();
+            $payable = ChartOfAccount::where('company_id', $companyId)
+                ->where('account_code', '2111')
+                ->where('status', true)
+                ->first();
+            abort_unless($cashGl && $payable, 422, 'Cash/bank or payable account is missing.');
+
+            $allocations = $payment->allocations()->lockForUpdate()->get();
+
+            // bacha hua hissa advance / opening balance ki adaigi hai
+            abort_if(round((float) $allocations->sum('allocated_amount'), 2) > $amount, 422,
+                'Allocations exceed the payment amount.');
+
+            foreach ($allocations as $allocation) {
+                $invoice = SupplierInvoice::where('supplier_id', $payment->supplier_id)
+                    ->where('branch_id', $branch->id)
+                    ->whereIn('status', ['posted', 'partially_paid'])
+                    ->whereKey($allocation->supplier_invoice_id)
+                    ->lockForUpdate()
+                    ->first();
+                abort_unless($invoice, 422, 'An allocated invoice can no longer receive payment.');
+
+                $paid = round((float) $allocation->allocated_amount, 2);
+                abort_if($paid > round((float) $invoice->balance_amount, 2), 422,
+                    "Allocation exceeds balance of invoice {$invoice->invoice_number}.");
+
+                $oldStatus = $invoice->status;
+                $remaining = round((float) $invoice->balance_amount - $paid, 2);
+
+                $invoice->update([
+                    'paid_amount'    => round((float) $invoice->paid_amount + $paid, 2),
+                    'balance_amount' => $remaining,
+                    'status'         => $remaining <= 0 ? 'paid' : 'partially_paid',
+                ]);
+
+                if ($oldStatus !== $invoice->status) {
+                    $invoice->statusHistories()->create([
+                        'old_status' => $oldStatus,
+                        'new_status' => $invoice->status,
+                        'changed_by' => auth()->id(),
+                    ]);
+                }
+            }
+
+            $newBalance = round((float) $account->current_balance - $amount, 2);
+            $account->update(['current_balance' => $newBalance]);
+
+            $account->transactions()->create([
+                'branch_id'        => $branch->id,
+                'transaction_date' => $payment->payment_date,
+                'transaction_type' => 'supplier_payment',
+                'direction'        => 'out',
+                'amount'           => $amount,
+                'currency'         => $payment->currency,
+                'reference_type'   => $payment->getMorphClass(),
+                'reference_id'     => $payment->id,
+                'reference_number' => $payment->payment_number,
+                'description'      => 'Supplier payment.',
+                'balance_after'    => $newBalance,
+                'created_by'       => auth()->id(),
+                'posted_at'        => now(),
+            ]);
+
+            // Dr Accounts Payable, Cr Cash/Bank
+            $this->journalEntryService->createAndPost(
+                data: [
+                    'branch_id'        => $branch->id,
+                    'reference_number' => $payment->payment_number,
+                    'description'      => 'Supplier payment.',
+                    'lines'            => [
+                        ['chart_of_account_id' => $payable->id, 'debit' => $amount, 'credit' => 0],
+                        ['chart_of_account_id' => $cashGl->id, 'debit' => 0, 'credit' => $amount],
+                    ],
+                ],
+                companyId: $companyId,
+                source: $payment,
+                actor: auth()->user(),
+                entryDate: Carbon::parse($payment->payment_date)->toDateString()
+            );
+
+            $payment->update(['status' => 'posted', 'posted_at' => now()]);
+
+            $this->auditService->log($payment, 'posted', ['status' => 'draft'],
+                ['status' => 'posted'], 'Supplier payment posted.',
+                [], auth()->user(), $companyId, $branch->id);
+
+            return $payment;
+        });
+
+        return response()->json([
+            'success' => true,
+            'data' => $payment->load('supplier', 'allocations.supplierInvoice'),
+        ]);
     }
 }

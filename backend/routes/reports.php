@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\Reports\CustomerReportsController;
+use App\Http\Controllers\Api\Reports\StockReportsController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('active.branch')->group(function() {
@@ -21,5 +22,11 @@ Route::middleware('active.branch')->group(function() {
             Route::get('/top-customers', [CustomerReportsController::class, 'topCustomers'])
                 ->middleware('permission:customer_reports.view');
         });
+
+        Route::prefix('stock')->group(function() {
+            Route::get('/on-hand', [StockReportsController::class, 'onHand'])
+                ->middleware('permission:reports.stock');
+        });
+
     });
 });

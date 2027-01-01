@@ -3,12 +3,15 @@
 namespace App\Http\Controllers\Api\Inventory;
 
 use App\Http\Controllers\Controller;
+use App\Models\ChartOfAccount;
 use App\Models\Product;
 use App\Models\StockAdjustment;
 use App\Models\StockBalance;
 use App\Models\StockMovement;
 use App\Models\Warehouse;
+use App\Services\Accounting\JournalEntryService;
 use App\Services\AuditService;
+use App\Services\InventoryBatchService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -478,6 +481,7 @@ class StockAdjustmentController extends Controller
 
             $companyId = $branch->company_id;
             $branchId = $branch->id;
+            $valueChange = 0;
 
             foreach ($adjustment->items as $item) {
 
@@ -578,6 +582,14 @@ class StockAdjustmentController extends Controller
                 $stockBalance->on_hand_quantity = $countedQuantity;
                 $stockBalance->save();
 
+                // FIFO batches ko bhi update karein
+                $valueChange += app(InventoryBatchService::class)->applyDifference(
+                    $adjustment->warehouse_id,
+                    $item->product_id,
+                    $difference,
+                    $item->product->name
+                );
+
                 /*
                 |--------------------------------------------------------------------------
                 | Create Stock Movement
@@ -658,6 +670,8 @@ class StockAdjustmentController extends Controller
                 );
             }
 
+            $this->postAdjustmentJournal($adjustment, round($valueChange, 2), $companyId, $branchId);
+
             /*
             |--------------------------------------------------------------------------
             | Mark Adjustment as Posted
@@ -707,6 +721,43 @@ class StockAdjustmentController extends Controller
                 ]),
             ]);
         });
+    }
+
+    private function postAdjustmentJournal(
+        StockAdjustment $adjustment,
+        float $value,
+        string $companyId,
+        string $branchId
+    ): void {
+        if ($value == 0) {
+            return;
+        }
+
+        $accounts = ChartOfAccount::where('company_id', $companyId)
+            ->whereIn('account_code', ['1131', '5320'])
+            ->pluck('id', 'account_code');
+
+        abort_unless($accounts->count() === 2, 422, 'Accounts 1131 and 5320 are required.');
+
+        // izafa: Dr Inventory / Cr Adjustment. Kami: ulta.
+        $debit = $value > 0 ? $accounts['1131'] : $accounts['5320'];
+        $credit = $value > 0 ? $accounts['5320'] : $accounts['1131'];
+        $amount = abs($value);
+
+        app(JournalEntryService::class)->createAndPost(
+            data: [
+                'branch_id' => $branchId,
+                'reference_number' => $adjustment->adjustment_number,
+                'description' => 'Stock adjustment',
+                'lines' => [
+                    ['chart_of_account_id' => $debit, 'debit' => $amount, 'credit' => 0],
+                    ['chart_of_account_id' => $credit, 'debit' => 0, 'credit' => $amount],
+                ],
+            ],
+            companyId: $companyId,
+            source: $adjustment,
+            actor: auth()->user()
+        );
     }
 
     public function cancel(Request $request, $id)

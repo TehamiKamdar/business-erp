@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\Inventory\StockAdjustmentController;
 use App\Http\Controllers\Api\Inventory\StockTransferController;
 use App\Http\Controllers\Api\Inventory\WarehouseController;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Api\Inventory\OpeningStockController;
 
 Route::middleware('active.branch')->group(function () {
     Route::prefix('stock-adjustments')->name('stock-adjustments.')->group(function () {
@@ -74,4 +75,14 @@ Route::middleware('active.branch')->group(function () {
         Route::delete('/{id}', [WarehouseController::class, 'destroy'])
             ->middleware('permission:warehouses.deactivate');
     });
+
+
+    Route::prefix('opening-stocks')->group(function () {
+        Route::get('/', [OpeningStockController::class, 'index'])
+            ->middleware('permission:opening_stocks.view');
+
+        Route::post('/', [OpeningStockController::class, 'store'])
+            ->middleware('permission:opening_stocks.create');
+    });
+
 });
